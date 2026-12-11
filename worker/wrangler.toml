@@ -151,3 +151,5 @@ class_name = "AttemptBudgetObject"
 # See: https://developers.cloudflare.com/workers/configuration/environment-variables/
 # VERIFY_PEPPER (PIN / pattern hash key) is a secret: `wrangler secret put VERIFY_PEPPER`
 # (add `--env production` for the production Worker). Never put it in this file. See DEPLOY.md.
+# Borrow push notifications (optional) are three secrets too: `wrangler secret put VAPID_PUBLIC_KEY`,
+# `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (same `--env production` rule). Unset = no push. See DEPLOY.md.

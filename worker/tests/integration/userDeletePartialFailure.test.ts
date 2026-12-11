@@ -31,7 +31,8 @@ import { hashAuthToken } from "../../src/utils/crypto";
  *
  * THE STAGES (`deleteAccountKeys`, `src/services/accountDeletion.ts`), each awaited
  * before the next: (0) the deleting mark `token:deleting:{id}` (#468), never cleared
- * here, (1) `public:{token}`s, (2) `user:` / `newbookdefault:` / `settings:` / `otp:`,
+ * here, (1) `public:{token}`s, (2) `user:` / `newbookdefault:` / `settings:` / `push:` /
+ * `otp:`,
  * (3) `publicshelves:`, (4) the other tokens, strict listing, (5) `member:`,
  * (6) mark `token:deleted:{hash}`, fail-open, (7) `auth:`, (8) `verify:`,
  * (9) presented `token:`, then its index, fail-open.
@@ -55,8 +56,8 @@ import { hashAuthToken } from "../../src/utils/crypto";
  * `list` failure of stage 4 the same way: a spy over `createMockKV()`.
  *
  * FIXTURES. Accounts go through the real routes, so `tokenidx:` and `publicshelves:`
- * exist as in production; only `otp:` is written directly, because a PIN save would
- * delete it. Each account is the sole owner of a family, so the first attempt also
+ * exist as in production; only `otp:` and `push:` are written directly: a PIN save would
+ * delete the first, and the second needs VAPID keys this suite does not configure. Each account is the sole owner of a family, so the first attempt also
  * dissolves it; the non-owner branch has its own case. Requests run with `DEV_MODE`
  * (rate limits are not under test), so `ratelimit:` keys are ignored when counting
  * what is left.
@@ -115,6 +116,7 @@ interface AccountKeys {
   user: string;
   newBookDefault: string;
   accountSettings: string;
+  push: string;
   otp: string;
   pointer: string;
   otherToken: string;
@@ -192,6 +194,7 @@ async function keysOf(
     user: kvKeys.user(USER),
     newBookDefault: kvKeys.newBookDefault(USER),
     accountSettings: kvKeys.accountSettings(USER),
+    push: kvKeys.pushSubscriptions(USER),
     otp: kvKeys.otp(USER),
     pointer: kvKeys.publicShelves(USER),
     otherToken: kvKeys.authToken(otherHash),
@@ -247,6 +250,11 @@ async function seedAccount(method: Method): Promise<Account> {
     JSON.stringify({ code: "111111", createdAt: "2026-01-01T00:00:00.000Z" }),
     { expirationTtl: 300 },
   );
+  await kv.put(
+    kvKeys.pushSubscriptions(USER),
+    JSON.stringify({ subscriptions: [] }),
+    { expirationTtl: 2592000 },
+  );
   const others = [await mintOtherDevice(), await mintOtherDevice()];
   return {
     token,
@@ -286,7 +294,16 @@ async function keysLeft(): Promise<string[]> {
 function stagesOf(keys: AccountKeys): [number, string[]][] {
   return [
     [1, [keys.snapshot]],
-    [2, [keys.user, keys.newBookDefault, keys.accountSettings, keys.otp]],
+    [
+      2,
+      [
+        keys.user,
+        keys.newBookDefault,
+        keys.accountSettings,
+        keys.push,
+        keys.otp,
+      ],
+    ],
     [3, [keys.pointer]],
     [4, [keys.otherToken]],
     [5, [keys.member]],
@@ -378,6 +395,7 @@ const FAILURES: {
   { label: "user:", stage: 2, key: (k) => k.user },
   { label: "newbookdefault:", stage: 2, key: (k) => k.newBookDefault },
   { label: "settings:", stage: 2, key: (k) => k.accountSettings },
+  { label: "push:", stage: 2, key: (k) => k.push },
   { label: "otp:", stage: 2, key: (k) => k.otp },
   { label: "publicshelves:", stage: 3, key: (k) => k.pointer },
   { label: "another device's token:", stage: 4, key: (k) => k.otherToken },
@@ -438,6 +456,7 @@ describe("DELETE /api/user/:id, write order of a clean run", () => {
         `delete ${keys.user}`,
         `delete ${keys.newBookDefault}`,
         `delete ${keys.accountSettings}`,
+        `delete ${keys.push}`,
         `delete ${keys.otp}`,
       ],
       [`delete ${keys.pointer}`],

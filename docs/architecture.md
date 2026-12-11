@@ -245,6 +245,56 @@ Extension 的書單同步（讀取 → 合併 → 整份 PUT）會帶上它讀�
 | ------ | --------------------------- | -------------------------- | -------- |
 | `GET`  | `/api/family/:id/bookshelf` | 取得家庭所有成員的開放書籍 | 家庭成員 |
 
+#### 借閱推播通知
+
+| Method | Path                        | 說明                     | 權限 |
+| ------ | --------------------------- | ------------------------ | ---- |
+| `GET`  | `/api/user/:id/push`        | 取得推播用的 VAPID 公鑰  | 本人 |
+| `PUT`  | `/api/user/:id/push`        | 登記這台裝置的推播訂閱   | 本人 |
+| `POST` | `/api/user/:id/push/remove` | 移除一筆推播訂閱（冪等） | 本人 |
+
+PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三個 VAPID secret（`VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`，`worker/DEPLOY.md` → 借閱通知（選用））時存在：`getVapidConfig`（`worker/src/utils/env.ts`）要求三者都不是空白、公鑰解碼後 65 bytes 且首 byte 為 `0x04`（未壓縮的 P-256 點）、私鑰 32 bytes，否則回 `null`；兩把金鑰接受帶 `=` padding 或標準 base64（`+`、`/`）的貼法，回傳時一律轉成無 padding 的 base64url（PWA 只收這種格式）。回 `null` 時 `GET`／`PUT` 回 `404 PUSH_NOT_CONFIGURED`，借閱事件不做任何 KV 操作。
+
+**資料流**：建立借閱（`POST /api/family/:id/borrow`）成功寫入之後通知書主（`borrow-request`），`PATCH /api/borrow/:requestId` 改成 `LENT`／`REJECTED` 寫入之後通知申請人（`borrow-lent`／`borrow-rejected`），`CANCELLED`、`RETURNED` 不通知。推播一律從 Worker 送出，所以 Extension 送出的申請也會通知書主的 PWA。兩個 handler 在寫入之後把 `notifyBorrowEvent`（`worker/src/services/borrowNotify.ts`）交給 `runInBackground`（`worker/src/utils/background.ts`，有 `ExecutionContext` 時用 `waitUntil`；Hono 4.13 的 `c.executionCtx` 沒有 context 時會丟例外，這時改為不掛 `waitUntil`、讓工作自己跑完），回應內容與狀態碼完全不變，推播成功與否都不影響它。`notifyBorrowEvent` 讀一次 `push:{userId}`，沒有訂閱就結束；有的話對每筆訂閱各自加密、各送一次 POST（`Promise.allSettled`），之後最多寫回一次，它從不 reject。
+
+**送出的內容只有事件類型**：明文是 `{"type":"borrow-request"}` 這類 JSON，不帶書名、家人名稱或任何 id；通知文案由 PWA 的 `sw.js` 依 `type` 決定，認不得的 `type` 顯示一般文案。加密是 RFC 8291 的 `aes128gcm`（`worker/src/services/webPush/encrypt.ts`：單一 record、`rs` 4096、明文後接 `0x02`、86 bytes 的 header），VAPID 是 RFC 8292 的 ES256 JWT（`vapid.ts`：`aud` = 推播服務的 origin、`exp` = 12 小時後、`sub` = `VAPID_SUBJECT`，`Authorization: vapid t=…, k=…`），全部用 Web Crypto，沒有新增依賴；加密以 RFC 8291 附錄 A 的範例逐 byte 驗證。一次通知對同一個推播服務 origin 只簽一次 JWT。送出時的 header：`TTL: 86400`、`Urgency: normal`、5 秒逾時（`send.ts`）。
+
+**推播服務的白名單**：`PUT` 只接受 `https:`、沒有帳密、預設 port、主機在 `isAllowedPushHost`（`worker/src/services/pushSubscription.ts`）裡的 endpoint：`fcm.googleapis.com`、`updates.push.services.mozilla.com`，以及 `*.push.apple.com`、`*.notify.windows.com`。這是為了不讓 Worker 被拿來對任意網址發 POST。清單來自社群維護的 pushpad/known-push-services；Apple 與 Windows 兩項還沒有用真實裝置確認（未驗證）。`remove` 不檢查白名單，因為它不對外送出任何東西。
+
+**三條路由**（`worker/src/routes/userPush.ts`）：
+
+- `GET /api/user/:id/push`：格式檢查（`400 INVALID_USER_ID`）→ `401 UNAUTHORIZED` → 不是本人 `403 FORBIDDEN` → 沒有設定 `404 PUSH_NOT_CONFIGURED` → `200 { vapidPublicKey }`。不讀 KV、不回傳任何 endpoint，沒有每人次數上限。比這個功能舊的 Worker 回 `404 NOT_FOUND`，PWA 兩者都當成「沒有設定」，不顯示開關。
+- `PUT /api/user/:id/push`：body 是瀏覽器 `PushSubscription` 的 `{ endpoint, keys: { p256dh, auth } }`。順序：格式 → `401` → `403` → `404 PUSH_NOT_CONFIGURED`（不碰 I/O，排在扣次之前，沒有設定的伺服器不會花掉任何人的次數）→ 每帳號每小時 10 次（scope `push-subscription`，與 `remove` 共用，以呼叫者計次，符合 Inv-6；在解析 body 之前扣）→ `400 INVALID_JSON` → `400 INVALID_PAYLOAD`（不是物件）→ `400 INVALID_FIELDS`（endpoint 不是 1–2048 字元的字串、`keys` 不是物件、`p256dh` 不是 65 bytes 且首 byte `0x04`、`auth` 不是 16 bytes）／`400 INVALID_PUSH_ENDPOINT`（endpoint 不符合上面的白名單規則）→ 讀 `push:{id}` → 同一個 endpoint 換上新的 keys 並把 `refreshedAt` 設為現在（`createdAt` 保留），否則新增 → 超過 10 筆時丟掉 `refreshedAt` 最舊的 → 寫入 → `200 { registered: 1 }`。
+- `POST /api/user/:id/push/remove`：body `{ endpoint }`，endpoint 不放進網址，免得出現在任何記錄網址的地方。順序：格式 → `401` → `403` → 同一個每小時 10 次 → `400 INVALID_JSON`／`INVALID_PAYLOAD`／`INVALID_FIELDS`（endpoint 不是 1–2048 字元的字串）→ 讀 → 有這一筆才寫 → `200 { removed: 1 }`，沒有這一筆也回同樣內容。沒有設定 VAPID 時照樣執行。
+
+**`push:{userId}` 的讀寫**（`worker/src/kv/pushSubscriptions.ts`）：以文字讀出再逐筆重建，紀錄壞掉或 `subscriptions` 不是陣列都當成空的；單一筆欄位缺漏或型別不對只丟那一筆，`refreshedAt` 早於 30 天前的也丟掉。每次寫入都帶 `expirationTtl` 30 天，清單變成空的時改成刪除 key，所以一個帳號的所有裝置 30 天都沒有更新，整個 key 自己到期。`refreshedAt` 在三個時候更新：裝置重新登記（PWA 每次開啟時比對，最多每 7 天一次 `PUT`）、送出成功而且那筆已超過 7 天沒更新（併入通知的寫回，讓很久沒打開 PWA 的書主不會到期）、以及第一次登記。
+
+**通知的寫回**：以同一次讀到的紀錄為基礎，推播服務回 404／410 的那幾筆刪掉，送出成功且 `refreshedAt` 超過 7 天的那幾筆更新為現在，兩者都沒有就不寫。401／403 和其他錯誤都算失敗、不刪：它們多半表示我們自己的金鑰設定有問題（例如換過金鑰），不能因此一次刪光所有訂閱。有失敗時記一行 `PUSH_NOTIFY_PARTIAL_FAILURE`，只有失敗數量與推播服務的主機名稱；其他例外記 `PUSH_NOTIFY_FAILED`，`runInBackground` 收到 reject 時記 `PUSH_BACKGROUND_TASK_FAILED`，錯誤一律經過 `summarizeErrorForLog`（#480）。endpoint 是可以直接對那台裝置發送推播的網址，任何 log 都不寫它的全文（#357）。
+
+**換金鑰**：PWA 比對訂閱用的公鑰與 `GET /push` 回的公鑰，不同就取消訂閱並把開關顯示為關閉，使用者重新開啟即可；伺服器上的舊訂閱送出時回 403，不刪，30 天後到期。
+
+**成本（估算）**：
+
+- 開或關一次通知：4 次 KV 讀（`token:`、刪除標記、限流計數、`push:`）與 2 次 KV 寫（限流計數、`push:`）；先呼叫 `GET /push` 時再多 1 次讀（`token:`）。
+- 開著通知的裝置每次開啟 PWA 多一次 `GET /push`（1 次讀），每台裝置每週最多一次 `PUT`。沒有開通知的裝置不多花任何操作。
+- 每次借閱事件：1 次 KV 讀，加上 N 次對推播服務的請求（N ≤ 10；免費方案每次呼叫的對外請求上限 50），每個 origin 1 次簽章、N 次加密；有 404／410 或需要更新到期時間時再 1 次 KV 寫（後者每人每週最多 1 次）。對象沒有開通知時只有那 1 次讀。
+- 反覆建立又取消申請：建立借閱每分鐘 10 次，書主每小時最多約 600 次背景 KV 讀與 600 × N 次對外請求，寫入仍是每週最多 1 次。
+- 同一人一直切換開關：每小時 10 次 × 2 寫，每天最多 480 次寫入。
+- 沒有設定 VAPID 的伺服器：0 次額外操作。沒有輪詢、沒有排程。
+- CPU：免費方案每個 HTTP 請求 10 ms CPU（[Cloudflare Limits](https://developers.cloudflare.com/workers/platform/limits/)），等待 fetch 與 KV 不算；`waitUntil` 裡的工作是否計入同一份額度，文件沒有明寫（未驗證）。判準是 dev Worker 儀表板上一次借閱建立請求（書主有 1–2 個訂閱）的 CPU time，尚未實測。
+
+**已接受的殘餘風險**：
+
+- 通知的寫回用的是送出前讀到的紀錄：使用者剛關掉通知時，寫回可能把那一筆加回去。那台裝置已經取消訂閱，下一次送出回 410 就會刪掉。
+- 同一個 KV key 每秒只能寫一次：通知寫回後 1 秒內的 `PUT`／`remove` 可能回 500。開啟時畫面顯示開啟失敗，關閉時不提示（本機已經取消訂閱，那個位址也已失效）。
+- `push:{userId}` 沒有 compare-and-set：兩台裝置同時登記，或修剪寫回蓋掉剛登記的那一筆時，被蓋掉的裝置最長 7 天收不到通知，PWA 的開啟時比對會自己補回。
+- 修剪寫回與帳號刪除同時發生時，可能在帳號刪除之後留下 `push:{userId}`。裡面只有裝置的推播位址與金鑰，沒有書單或家庭資料；刪除標記還在時掃除的 `wipeAccountData` 會清掉它，用同一個 Email 重新建立帳號時放行前的清理也會，另外 30 天也會到期。
+- 同一位家人反覆建立又取消申請，書主會一直收到通知：受建立借閱每分鐘 10 次與每人未處理申請上限限制，同一類通知以 `tag` 互相取代，只留一則。
+- 被撤銷登入的裝置仍保有訂閱：通知內容只有事件類型。送出成功會順便更新超過 7 天的 `refreshedAt`，所以只要那台裝置的瀏覽器沒有取消訂閱、而且 30 天內至少成功收到一次通知，這一筆就不會到期；直到推播服務回 404／410，或連續 30 天沒有一次送出成功。帳號擁有者沒有辦法從別的裝置列出或移除它（`remove` 要知道 endpoint），只有刪除帳號會清掉。正常登出時 PWA 會先取消這台裝置的訂閱，下一次送出就會回 410 而刪除；這條殘餘只在取消失敗，或裝置在登入被撤銷之後再也沒有開啟 PWA（例如遺失的手機）時出現。
+- 開啟通知與啟動時的重新同步（`usePushResync`）在同一瞬間交錯時：訂閱剛建立、標記還沒寫入的幾個 microtask 之間，重新同步可能把新訂閱當成別人的而取消，或清掉剛寫的標記。結果只是這次開啟被還原、伺服器留下一筆失效位址（下次送出回 410 刪除），不會跨帳號；兩邊之間沒有共用鎖，所以不處理。
+- 背景工作的 KV 操作不在 `kv_ops` 記錄行內（見〈KV 操作數觀測〉）。
+- `sw.js` 內容改變後，既有使用者下次開啟會看到「有新版本可用」的確認框：預期行為。
+
 ### 2.5 Cloudflare KV Store
 
 - **職責**：儲存資料（明文 JSON）
@@ -255,6 +305,7 @@ Extension 的書單同步（讀取 → 合併 → 整份 PUT）會帶上它讀�
 | `user:{user_id}`                | 個人書單 + 開放設定（JSON）                                               | 歸屬個人，不隨家庭變動                                                                                                                                                                                         |
 | `newbookdefault:{user_id}`      | 「新書預設開放」設定（`{ newBookDefaultShared: 0 \| 1 }`）                | 歸屬個人、不隨家庭變動（#238）；只有 `PUT /api/user/:id/new-book-default` 會寫，`GET /api/user/:id/books` 讀取時合併回傳，帳號刪除時一併刪除                                                                   |
 | `settings:{user_id}`            | 跟著帳號的四項設定（JSON，每個欄位可省略）                                | 歸屬個人、不隨家庭變動（#460）；只有 `PATCH /api/user/:id/settings` 會寫，沒有 TTL，帳號刪除時一併刪除，每日備份涵蓋；欄位見〈個人開放設定 API〉                                                               |
+| `push:{user_id}`                | `{ subscriptions: [{ endpoint, p256dh, auth, createdAt, refreshedAt }] }` | 借閱通知的瀏覽器推播訂閱，每個帳號最多 10 筆；寫入者：`PUT`／`POST .../push/remove`、借閱通知的修剪寫回、帳號刪除；每次寫入都帶 30 天 `expirationTtl`；不備份；見〈借閱推播通知〉                              |
 | `family:{family_id}`            | `{ owner_id, members[], max_members, created_at }`                        | 記錄家庭組成 + 管理者                                                                                                                                                                                          |
 | `member:{user_id}`              | 所屬 family_id                                                            | 反向查詢用                                                                                                                                                                                                     |
 | `publicshelves:{user_id}`       | `{ shelves: PublicShelf[] }`                                              | 公開書櫃清單（現行連結的唯一來源；僅公開書櫃的四個寫入端點會寫入）                                                                                                                                             |
@@ -543,6 +594,8 @@ moo-{family_id_short}@{api_host_encoded}
 ### KV 操作數觀測（per-request kv_ops log）
 
 `worker/src/middleware/kvOpCounting.ts` 為每個 `/api/*` 請求輸出一行結構化 log：`{ event: "kv_ops", method, route, status, reads, writes, deletes, lists }`。計數方式是把 `c.env.KV` 換成一層純轉發的 Proxy——只累加 `get` / `getWithMetadata`（reads）、`put`（writes）、`delete`（deletes）、`list`（lists；Cloudflare 把 list 另列一類計費，#431 起撤銷全部會在請求路徑上呼叫它，見「PWA 登入驗證機制」），不快取、不合併、不改變任何呼叫語意。它註冊在 `/api/*` 上，且刻意排在 `rateLimit`、`authMiddleware` **之前**，因此兩道限流計數器**仍走 KV 的部分**、以及 auth token 的 get，都與 handler 自身的操作記在同一行——那份固定成本正是需要被看見的部分。（每分鐘的限制改用原生 Rate Limiting binding 之後已不再產生 KV 操作，剩下的只有每小時的 per-userId scope，以及自建者未設定 binding 時的退回路徑。）
+
+盲點：`kv_ops` 行在中介層的 `finally` 印出，也就是 handler 回應之後、`waitUntil` 裡的背景工作完成之前。借閱通知（〈借閱推播通知〉）在建立借閱與 `PATCH` 成借出／拒絕之後交給 `waitUntil`，它讀 `push:{userId}` 的 1 次與可能的 1 次寫回都不在那一行裡，所以這兩條路由的 `kv_ops` 少算了這部分；Worker 沒有設定 VAPID 金鑰時它不做任何 KV 操作，數字與以前相同。要量這部分只能在測試裡用 `watchKvOps` 等背景工作完成後計數，或看 Cloudflare 的 KV analytics 總量。
 
 `route` 取 `routePath(c, -1)`，也就是實際命中的**路由樣式**（未命中時為 `/api/*`），永遠不是 `c.req.path`：原始路徑帶著機密與可連結的識別碼（`:shareToken` 即公開書櫃的密鑰本身，`:id` 是 email 推導的 userId），寫進 log 等於把它們留在可長期查詢的欄位裡。
 
@@ -1585,7 +1638,7 @@ token 在伺服器端失效、背景自動復原又被 PWA 登入驗證擋下時
 - **新成員加入後的墓碑複查只撤回歸屬紀錄**：寫入歸屬紀錄後若查到墓碑，撤回剛寫的歸屬紀錄、回 `403 MEMBER_REMOVED`、不發 token，但名單上新加的那一項保留：進行中的移除會自己寫入名單把他拿掉；若 Owner 是在他加入之前就經 `404 MEMBER_NOT_FOUND` 分支預先補寫了墓碑，Owner 會在成員清單上看到他，再移除一次即可。成本是每次新成員加入多一次小讀取。
 - **Owner 可以預先寫墓碑**：`404 MEMBER_NOT_FOUND` 分支在 Owner 指定他人時會等冪補寫墓碑，因此 Owner 也能替從未加入的 userId 預先寫入墓碑。影響只限他自己的 familyId，也本來就在他的權限內（他可以隨時移除任何成員），所以無害。
 - **成員上限沒有原子檢查**：KV 沒有 compare-and-swap，同時送出的兩個加入請求可能一起超過 `maxMembers`；以 2 人家庭、低並行的實際使用情境而言可以接受。
-- **帳號刪除的順序（#462，`worker/src/services/accountDeletion.ts` 的 `deleteAccountKeys`）**：家庭處理之後先寫 `token:deleting:{userId}` 標記（#468），再依序執行九個階段，每個階段等上一個完成：(1) 公開快照 `public:{token}`；(2) `user:`、`newbookdefault:`、`settings:`、`otp:`；(3) 重讀清單、刪掉不在 `publicTokens` 裡的快照（盡力而為），再刪 `publicshelves:`；(4) 其他 token 與它們的索引；(5) `member:`；(6) 寫標記 `token:deleted:{hash}`；(7) `auth:`；(8) `verify:`；(9) 出示的 `token:{hash}`，再來是它的索引。理由：
+- **帳號刪除的順序（#462，`worker/src/services/accountDeletion.ts` 的 `deleteAccountKeys`）**：家庭處理之後先寫 `token:deleting:{userId}` 標記（#468），再依序執行九個階段，每個階段等上一個完成：(1) 公開快照 `public:{token}`；(2) `user:`、`newbookdefault:`、`settings:`、`push:`、`otp:`；(3) 重讀清單、刪掉不在 `publicTokens` 裡的快照（盡力而為），再刪 `publicshelves:`；(4) 其他 token 與它們的索引；(5) `member:`；(6) 寫標記 `token:deleted:{hash}`；(7) `auth:`；(8) `verify:`；(9) 出示的 `token:{hash}`，再來是它的索引。理由：
   - 標記排在所有刪除之前、家庭處理之後：`OWNER_CANNOT_DELETE` 在家庭處理裡回 403，標記寫在那之前就會留下，掃除會把拒絕刪除的帳號清掉。家庭處理寫的不是帳號的 key，不需要標記保護。標記寫入失敗時家庭已經變動，回 500，重試走既有路徑收斂。
   - 快照排在 `user:` 與 `publicshelves:` 之前，因為要清的 token 是從這兩個 key 解析出來的（`resolvePublicShelves`），先刪就找不到。
   - `user:` 排在 `publicshelves:` 之前：指標不存在時 `PUT /api/user/:id/books` 會退回舊欄位 `publicSharing` 並重寫快照，順序反過來，`user:` 刪除失敗時就可能讓已撤銷的連結復活。
@@ -1596,13 +1649,13 @@ token 在伺服器端失效、背景自動復原又被 PWA 登入驗證擋下時
 - **帳號刪除失敗後的重試**：階段 1～5、7、8 與階段 9 的 `token:` 刪除失敗都回 500，之後的 key 不動，同一把 token 重試會從頭跑一遍，刪除不存在的 key 沒有副作用。階段 8（含）之前失敗時 `verify:` 還在，PIN／圖形帳號重試仍要帶目前的密鑰；階段 6 的標記與階段 4、9 的索引刪除失敗只記 log，不回 500。階段 4 不吞列舉失敗（`revokeAuthTokenKeys` 的 fail-open 只留給其他撤銷路徑），列舉失敗或索引達 400 個上限都回 500：達上限時先處理完這一批、記 `AUTH_TOKEN_INDEX_CAPPED`（只有數量），每次重試清掉一批，全部清完才往下；`kv.list` 是最終一致，一分鐘內重試可能列到同一批，見「PWA 登入驗證機制」的殘餘 (f)。階段 8、9 失敗後（`auth:` 已刪），不帶 `familyId` 的 `POST /api/auth/refresh` 回 `401 REFRESH_FAILED`、不核發新 token，所以原 token 還能重試。例外是標記寫入失敗、其他資料中心還讀不到標記或標記超過 1 天：這時會核發新 token，原 token 從此回 `401 UNAUTHORIZED`；用新 token 重試，會經由原 token 留著的索引把它刪掉。握有這把 token 的人還能做什麼，見「已接受的殘餘風險」的「帳號刪除在標記寫入之後失敗」那一列。
 - **回應遺失時的 `ACCOUNT_DELETED`**：刪除已完成、回應卻沒送到時，客戶端重試的 token 已失效。驗證中介層只在 `DELETE /api/user/:id` 這條路由、`:id` 是 64 位小寫十六進位時才多讀 `token:deleted:{hash}`；值等於 `:id`，而且 `auth:{id}` 與 `user:{id}` 都不存在，才回 `401 ACCOUNT_DELETED`（訊息「這個帳戶已經移除」）。只看 `auth:` 不夠：離開與被移出也會刪它，而離開不動 `user:`。其他情況回應與原本的 `401 UNAUTHORIZED` 完全相同，其他路由的中介層也不多讀 KV。標記寫在 `auth:` 刪除之前，token 還有效時不會讀到它，因為中介層只在 `token:{hash}` 查不到之後才讀。所以這個回應只會出現在 token 已失效之後；`verify:` 刪除失敗、之後這把 token 又失效（到期、另一台裝置同時刪除帳號）時，這裡仍回 `ACCOUNT_DELETED`，資料都已刪除，只留下 `verify:`，處理方式見 `worker/DEPLOY.md` →「帳號刪除卡住時」。兩端客戶端以 `treatAccountDeletedAsSuccess`（`shared/src/api/accountDeleted.ts`）把它當成刪除成功；舊客戶端看到的 code 不是 `UNAUTHORIZED`，不會重送也不會靜默加入，只顯示訊息文字，所以 `API_VERSION` 不變。標記讀不到時（見「已接受的殘餘風險」的標記讀不到那一列）走原本的路徑：Extension 拆除成「家庭已不存在」，PWA 登出。
 - **帳號刪除開始就一定完成（#468）**：通過驗證、寫下 `token:deleting:{userId}` 之後就不清標記，階段失敗也不捕捉。回 500 時標記留著，使用者可以用原 token 重試；不重試，掃除也會補完。掃除刪掉 token 之前會先寫 `token:deleted:{hash}`，所以之後用原 token 重試回 `ACCOUNT_DELETED`。代價是看到 500 後改變主意的人，帳號仍會被刪除。重試會重寫標記，`shareTokens` 取舊標記與這次 `publicTokens` 的聯集：`publicshelves:` 可能已經刪了，只用這次的值，之後才落地的舊寫入重建的快照就找不到。
-- **帳號刪除與還在執行的寫入（#468）**：`DELETE /api/user/:id` 回 200 之後，先前已通過驗證的請求仍可能寫入，把 `user:`、`publicshelves:`、`public:{token}`、`verify:`、`newbookdefault:`、`settings:`、`token:` 寫回。保證分三層，由弱到強：
+- **帳號刪除與還在執行的寫入（#468）**：`DELETE /api/user/:id` 回 200 之後，先前已通過驗證的請求仍可能寫入，把 `user:`、`publicshelves:`、`public:{token}`、`verify:`、`newbookdefault:`、`settings:`、`push:`、`token:` 寫回（`push:` 還有一條不經過這些請求的路：借閱通知在 `waitUntil` 裡的修剪寫回，見〈借閱推播通知〉）。保證分三層，由弱到強：
   - **寫入後複查（盡力而為）**：刪除方先寫標記再刪資料，寫入方先寫資料再讀標記；同一地點依序可見時，至少一方會看到對方，與 kick 墓碑的配對相同。但 [Cloudflare 文件](https://developers.cloudflare.com/kv/concepts/how-kv-works/)寫明同地點可見不保證、跨地點可能超過 60 秒、未命中也會被快取；同一 key 每秒只能寫一次，複查緊接在寫入後刪除也可能失敗。所以這層只保證「大多立刻清除」。
   - **定時掃除（主要保證）**：標記存活期間每 30 分鐘清一次，不需要任何寫入者配合。漏掉的都在約 30 分鐘內收斂，只要標記還在、帳號還輪得到。
   - **公開讀取看標記**：標記可見（通常 ≤ 約 60 秒）之後，連結在掃除前也讀不到，回應與未知 token 相同。
   - 標記到期之後，三層保護都結束，還留在 KV 的資料不會再被清（見「已接受的殘餘風險」的第 6、7 項）。
 - **寫入後複查的做法（`worker/src/middleware/accountDeletionGuard.ts`）**：掛在 `authMiddleware` 之後，`next()` 之後才檢查，handler 丟錯時 `onError` 的回應也經過它。帶 token 的非 `GET`／`HEAD`／`OPTIONS` 請求多 1 次標記讀取（`DELETE /api/user/:id` 除外），沒有標記就結束，所以新路由自動涵蓋。有標記時呼叫 `wipeAccountData`，回應換成與失效 token 相同的 `401 UNAUTHORIZED`，CORS 與安全標頭保留；清理失敗仍回 401，標記讀取失敗回原回應，都記 `ACCOUNT_DELETION_GUARD_FAILED`（只記事件名）並交給掃除。比標記新的 token（`isTokenAfterDeletion`，用 `authMiddleware` 讀到的 `createdAt`，所以 PIN 儲存撤銷自己的 token 也不影響判斷；缺少時視為舊 token）放行，也不刪標記。這只用來防 KV 舊快取：標記已被重新建立的放行路徑刪掉，但這個地點還讀到舊值。它不是「重新建立」的判斷，競態中發出的 token 也可能比標記新，那把 token 由掃除清掉。
-- **`wipeAccountData` 的順序**：單一 key 失敗不中止其他 key，因為每秒一次寫入的限制在複查時很可能撞到，全部跑完後若有失敗才丟 `account wipe incomplete`（訊息不含 key，#357）。先清互不相依的兩組 key：`public:{token}` 全部處理完才輪到 `publicshelves:`，只要有一個快照刪除失敗就保留清單，因為只有清單記得的 token 刪除失敗後，下一輪要靠清單才找得到；`user:`、`newbookdefault:`、`settings:`、`otp:`、`member:` 不受這組影響。這些 key 都是先讀、存在才刪，沒有殘留時是 0 次刪除；再清 token（索引列舉最多 10 個、`auth:` 清單最多 5 個、呼叫者另外給的），每把先寫 `token:deleted:{hash}` 再刪，全部完成後刪索引，刪除失敗的那把保留索引給下一輪。token 全部刪除成功才輪到 `auth:`：有一把刪除失敗、索引列舉失敗或列到 10 個上限還有剩，就保留 `auth:` 與 `verify:` 並丟錯，標記留給下一輪，清理不會在還有有效 token 時回報成功。列到上限時，那 10 把照常處理，記 `AUTH_TOKEN_INDEX_CAPPED`（只有數量）。`auth:` 刪除失敗就跳過 `verify:`，順序的理由同上。
+- **`wipeAccountData` 的順序**：單一 key 失敗不中止其他 key，因為每秒一次寫入的限制在複查時很可能撞到，全部跑完後若有失敗才丟 `account wipe incomplete`（訊息不含 key，#357）。先清互不相依的兩組 key：`public:{token}` 全部處理完才輪到 `publicshelves:`，只要有一個快照刪除失敗就保留清單，因為只有清單記得的 token 刪除失敗後，下一輪要靠清單才找得到；`user:`、`newbookdefault:`、`settings:`、`push:`、`otp:`、`member:` 不受這組影響。這些 key 都是先讀、存在才刪，沒有殘留時是 0 次刪除；再清 token（索引列舉最多 10 個、`auth:` 清單最多 5 個、呼叫者另外給的），每把先寫 `token:deleted:{hash}` 再刪，全部完成後刪索引，刪除失敗的那把保留索引給下一輪。token 全部刪除成功才輪到 `auth:`：有一把刪除失敗、索引列舉失敗或列到 10 個上限還有剩，就保留 `auth:` 與 `verify:` 並丟錯，標記留給下一輪，清理不會在還有有效 token 時回報成功。列到上限時，那 10 把照常處理，記 `AUTH_TOKEN_INDEX_CAPPED`（只有數量）。`auth:` 刪除失敗就跳過 `verify:`，順序的理由同上。
 - **建立與加入（公開路由，複查不適用）**：建立在驗證閘門之後、手動加入在 `kicked`、`RECOVERY_NOT_MEMBER`、`FAMILY_FULL` 都通過之後，呼叫 `settleDeletionForAdmission` 讀標記：
   - **沒有標記**：照常往下。
   - **標記未滿 2 分鐘（`ACCOUNT_RECREATE_COOLDOWN_MS`）**：回 `409 ACCOUNT_DELETION_IN_PROGRESS`，不清也不刪標記。刪除開始時還在執行的請求，到那時應該都已落地並被清掉，這段時間也涵蓋約 60 秒的 KV 快取。2 分鐘是估計值，沒有實測（「已接受的殘餘風險」的第 9 項）。`startedAt` 不是數字時不算冷卻中。

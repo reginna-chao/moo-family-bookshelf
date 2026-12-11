@@ -11,6 +11,7 @@ import { sweepDeletedAccounts } from "./services/accountDeletionSweep";
 import { userRoutes } from "./routes/user";
 import { userNewBookDefaultRoutes } from "./routes/userNewBookDefault";
 import { userSettingsRoutes } from "./routes/userSettings";
+import { userPushRoutes } from "./routes/userPush";
 import { familyRoutes } from "./routes/family";
 import { bookshelfRoutes } from "./routes/bookshelf";
 import { borrowRoutes } from "./routes/borrow";
@@ -161,6 +162,7 @@ app.get("/api/_docs", async (c) => {
 app.route("/api/user", userRoutes);
 app.route("/api/user", userNewBookDefaultRoutes);
 app.route("/api/user", userSettingsRoutes);
+app.route("/api/user", userPushRoutes);
 app.route("/api/user", verifyRoutes);
 app.route("/api/user", publicShelfRoutes);
 app.route("/api/family", familyRoutes);
