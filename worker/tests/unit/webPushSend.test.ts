@@ -63,6 +63,49 @@ describe("sendWebPush", () => {
     );
   });
 
+  it("never follows a redirect, so the push-host allowlist cannot be bypassed", async () => {
+    const fetchFn = fetchAnswering(new Response(null, { status: 201 }));
+
+    await sendWebPush(ENTRY, BODY, AUTHORIZATION, fetchFn as typeof fetch);
+
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      redirect: "manual",
+    });
+  });
+
+  it.each([301, 302, 307, 308])(
+    "answers failed for a %i redirect without a second request",
+    async (status) => {
+      const fetchFn = fetchAnswering(
+        new Response(null, {
+          status,
+          headers: { Location: "https://evil.example/" },
+        }),
+      );
+
+      await expect(
+        sendWebPush(ENTRY, BODY, AUTHORIZATION, fetchFn as typeof fetch),
+      ).resolves.toBe("failed");
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("answers failed for an opaque redirect (status 0)", async () => {
+    // A Response cannot be constructed with status 0; this stands in for a manual-mode opaqueredirect.
+    const opaque = {
+      type: "opaqueredirect",
+      status: 0,
+      body: null,
+    } as unknown as Response;
+    const fetchFn = fetchAnswering(opaque);
+
+    await expect(
+      sendWebPush(ENTRY, BODY, AUTHORIZATION, fetchFn as typeof fetch),
+    ).resolves.toBe("failed");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it.each([200, 201, 202, 204])("answers ok for %i", async (status) => {
     const fetchFn = fetchAnswering(new Response(null, { status }));
 

@@ -12,7 +12,9 @@ export type PushDeliveryOutcome = "ok" | "gone" | "failed";
  * POST the `aes128gcm` body to the subscription's endpoint with a 5-second
  * timeout. 2xx ⇒ `ok`; 404 / 410 ⇒ `gone`; everything else ⇒ `failed`,
  * including 401 / 403 (most likely our own VAPID setup, which must not prune
- * every subscription at once) and a thrown fetch. Never rejects.
+ * every subscription at once) and a thrown fetch. A redirect is never
+ * followed (`redirect: "manual"`), so a 3xx counts as `failed` and the push-host
+ * allowlist cannot be bypassed through one. Never rejects.
  */
 export async function sendWebPush(
   entry: PushSubscriptionEntry,
@@ -32,6 +34,7 @@ export async function sendWebPush(
         Authorization: authorization,
       },
       body,
+      redirect: "manual",
       signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
     });
   } catch {

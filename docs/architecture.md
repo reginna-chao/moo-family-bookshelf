@@ -259,7 +259,7 @@ PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三�
 
 **送出的內容只有事件類型**：明文是 `{"type":"borrow-request"}` 這類 JSON，不帶書名、家人名稱或任何 id；通知文案由 PWA 的 `sw.js` 依 `type` 決定，認不得的 `type` 顯示一般文案。加密是 RFC 8291 的 `aes128gcm`（`worker/src/services/webPush/encrypt.ts`：單一 record、`rs` 4096、明文後接 `0x02`、86 bytes 的 header），VAPID 是 RFC 8292 的 ES256 JWT（`vapid.ts`：`aud` = 推播服務的 origin、`exp` = 12 小時後、`sub` = `VAPID_SUBJECT`，`Authorization: vapid t=…, k=…`），全部用 Web Crypto，沒有新增依賴；加密以 RFC 8291 附錄 A 的範例逐 byte 驗證。一次通知對同一個推播服務 origin 只簽一次 JWT。送出時的 header：`TTL: 86400`、`Urgency: normal`、5 秒逾時（`send.ts`）。
 
-**推播服務的白名單**：`PUT` 只接受 `https:`、沒有帳密、預設 port、主機在 `isAllowedPushHost`（`worker/src/services/pushSubscription.ts`）裡的 endpoint：`fcm.googleapis.com`、`updates.push.services.mozilla.com`，以及 `*.push.apple.com`、`*.notify.windows.com`。這是為了不讓 Worker 被拿來對任意網址發 POST。清單來自社群維護的 pushpad/known-push-services；Apple 與 Windows 兩項還沒有用真實裝置確認（未驗證）。`remove` 不檢查白名單，因為它不對外送出任何東西。
+**推播服務的白名單**：`PUT` 只接受 `https:`、沒有帳密、預設 port、主機在 `isAllowedPushHost`（`worker/src/services/pushSubscription.ts`）裡的 endpoint：`fcm.googleapis.com`、`updates.push.services.mozilla.com`，以及 `*.push.apple.com`、`*.notify.windows.com`。這是為了不讓 Worker 被拿來對任意網址發 POST。送出推播時不會跟隨重新導向（3xx 一律算送出失敗），所以白名單內的推播服務也無法用重新導向把通知轉送到白名單外的網址。清單來自社群維護的 pushpad/known-push-services；Apple 與 Windows 兩項還沒有用真實裝置確認（未驗證）。`remove` 不檢查白名單，因為它不對外送出任何東西。
 
 **三條路由**（`worker/src/routes/userPush.ts`）：
 
