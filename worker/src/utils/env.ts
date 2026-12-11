@@ -1,4 +1,8 @@
 import type { AttemptBudgetObject } from "../durable/attemptBudgetObject";
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+} from "../services/webPush/base64url";
 
 /**
  * Names of the native Rate Limiting bindings, one per distinct per-minute limit
@@ -20,6 +24,11 @@ export interface Env {
   /** Server-side key for PIN / pattern hashes (verify record v2). A Worker secret (`wrangler secret put`,
    *  or `.dev.vars` locally), never in wrangler.toml. Read through {@link getVerifyPepper}. */
   VERIFY_PEPPER?: string;
+  /** Web Push VAPID key pair (base64url: 65-byte uncompressed public point, 32-byte private scalar) and its
+   *  `https:` / `mailto:` contact. Worker secrets; all three unset = no push. Read through {@link getVapidConfig}. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 
   // Native Rate Limiting bindings, OPTIONAL: an older self-hosted wrangler.toml lacks them and rateLimit.ts
   // falls back to KV. `RateLimit` is ambient (@cloudflare/workers-types >= 4.20241230, tsconfig `types`).
@@ -46,6 +55,43 @@ export interface Env {
 export function getVerifyPepper(env: Env): string | null {
   const pepper = env.VERIFY_PEPPER?.trim();
   return pepper ? pepper : null;
+}
+
+/** A usable VAPID configuration: both keys canonical unpadded base64url, checked by {@link getVapidConfig}. */
+export interface VapidConfig {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+}
+
+/** Decode a pasted key in base64url or standard base64 (`+` `/`), padded or not; `null` if it does not decode. */
+function decodePastedKey(raw: string): Uint8Array | null {
+  return decodeBase64Url(raw.replace(/\+/g, "-").replace(/\//g, "_"));
+}
+
+/**
+ * The configured VAPID keys and subject, trimmed; `null` unless all three are
+ * non-blank, the public key (base64url or standard base64, padded or not)
+ * decodes to a 65-byte uncompressed P-256 point (first byte `0x04`) and the
+ * private key to 32 bytes. Both keys come back re-encoded as canonical unpadded
+ * base64url, the only form the PWA accepts and the JWK `d` requires. A `null`
+ * config turns push off entirely: no route accepts a subscription and no
+ * borrow event performs any KV operation for it.
+ */
+export function getVapidConfig(env: Env): VapidConfig | null {
+  const rawPublic = env.VAPID_PUBLIC_KEY?.trim();
+  const rawPrivate = env.VAPID_PRIVATE_KEY?.trim();
+  const subject = env.VAPID_SUBJECT?.trim();
+  if (!rawPublic || !rawPrivate || !subject) return null;
+  const publicPoint = decodePastedKey(rawPublic);
+  const privateScalar = decodePastedKey(rawPrivate);
+  if (publicPoint?.length !== 65 || publicPoint[0] !== 0x04) return null;
+  if (privateScalar?.length !== 32) return null;
+  return {
+    publicKey: encodeBase64Url(publicPoint),
+    privateKey: encodeBase64Url(privateScalar),
+    subject,
+  };
 }
 
 /** Production Worker names — DEV_MODE is forcibly ignored for these. Self-hosters deploying under a

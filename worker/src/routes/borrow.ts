@@ -13,6 +13,11 @@ import {
 import { getFamilyRecord } from "../kv/families";
 import { isActiveMember } from "../services/membership";
 import {
+  borrowNotifyTypeForStatus,
+  notifyBorrowEvent,
+} from "../services/borrowNotify";
+import { runInBackground } from "../utils/background";
+import {
   readBorrowIndex,
   readBorrowPointer,
   writeBorrowIndex,
@@ -330,6 +335,9 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
 
   await writeBorrowIndex(c.env.KV, familyId, [...requests, borrowRequest]);
 
+  // After the write, outside the response: a push failure never changes it.
+  runInBackground(c, notifyBorrowEvent(c.env, ownerId, "borrow-request"));
+
   return c.json({ data: borrowRequest }, 201);
 });
 
@@ -492,6 +500,15 @@ borrowRoutes.openapi(updateBorrowRoute, async (c) => {
   // ONE write (the index; the pointer holds only `familyId`). The trim may evict this borrower's older
   // terminal records, never this one (newest `updatedAt`).
   await writeBorrowIndex(c.env.KV, familyId, requests);
+
+  // LENT / REJECTED tell the borrower; CANCELLED / RETURNED send nothing.
+  const notifyType = borrowNotifyTypeForStatus(borrowRequest.status);
+  if (notifyType) {
+    runInBackground(
+      c,
+      notifyBorrowEvent(c.env, borrowRequest.borrowerId, notifyType),
+    );
+  }
 
   return c.json({ data: borrowRequest });
 });

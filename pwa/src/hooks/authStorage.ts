@@ -159,6 +159,7 @@ function removeUserKeys(): void {
     localStorage.removeItem(namespacedKey(userId, "personalShelfSort"));
     localStorage.removeItem(namespacedKey(userId, "pwaNoticeShown"));
     localStorage.removeItem(namespacedKey(userId, "installPromptDismissed"));
+    localStorage.removeItem(namespacedKey(userId, "pushEndpoint"));
   }
   localStorage.removeItem(USER_ID_KEY);
 }

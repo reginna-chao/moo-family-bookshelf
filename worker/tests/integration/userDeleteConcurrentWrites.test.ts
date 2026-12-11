@@ -4,6 +4,7 @@ import { createMockKV } from "../helpers/mockKv";
 import { holdNextWrite, watchKvOps } from "../helpers/kvOps";
 import { passRecreateCooldown } from "../helpers/recreateCooldown";
 import { ALICE } from "../helpers/ids";
+import { fcmEndpoint, RFC8291, vapidEnv } from "../helpers/push";
 import {
   BoolFlag,
   kvKeys,
@@ -45,6 +46,8 @@ import { hashAuthToken } from "../../src/utils/crypto";
  * one-write-per-second limit, so here the guard always sees the mark and always manages
  * the delete. On real KV either can miss, which is why the guarantee is the sweep
  * (`accountDeletionSweep.test.ts`), not this path: docs/architecture.md → 家庭成員的授權與移除.
+ *
+ * Requests carry the VAPID keys so `PUT /push` reaches its `push:` write.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -91,7 +94,9 @@ function call(
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
-  return Promise.resolve(app.request(path, init, { KV: kv, DEV_MODE: "1" }));
+  return Promise.resolve(
+    app.request(path, init, { KV: kv, DEV_MODE: "1", ...vapidEnv() }),
+  );
 }
 
 async function dataOf(res: Response, status: number): Promise<Json> {
@@ -234,6 +239,7 @@ async function expectAccountGone(
     kvKeys.publicShelves(USER),
     kvKeys.newBookDefault(USER),
     kvKeys.accountSettings(USER),
+    kvKeys.pushSubscriptions(USER),
     kvKeys.otp(USER),
     kvKeys.member(USER),
     kvKeys.auth(USER),
@@ -468,6 +474,22 @@ describe("personal-setting writes racing DELETE /api/user/:id", () => {
       () =>
         call("PATCH", `/api/user/${USER}/settings`, token, {
           settings: { syncArchived: BoolFlag.TRUE },
+        }),
+    );
+
+    await expectAccountGone(token, race, [shelf.shareToken]);
+  });
+
+  it("PUT /push held at push: does not bring the subscription back", async () => {
+    const { token, shelf } = await seedOwnerWithShelf();
+
+    const race = await deleteDuringWrite(
+      token,
+      kvKeys.pushSubscriptions(USER),
+      () =>
+        call("PUT", `/api/user/${USER}/push`, token, {
+          endpoint: fcmEndpoint(1),
+          keys: { p256dh: RFC8291.uaPublic, auth: RFC8291.authSecret },
         }),
     );
 

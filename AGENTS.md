@@ -246,6 +246,7 @@ Two-layer data architecture:
    - Contains: book list with per-book `is_shared` flag, display name, last updated timestamp, and the server-owned `removedUnsharedBookIds` (ids of books removed while not shared — recomputed only by `PUT /api/user/:id/books`, ignored when a client sends it, capped at 1000 ids of at most 32 characters).
    - All books default to `is_shared: false`. New purchases also default to false, unless the user turned on 新書預設開放 (`newBookDefaultShared: BoolFlag.TRUE`, stored in its own key `newbookdefault:{user_id}` — written only by `PUT /api/user/:id/new-book-default`, merged into the `GET /api/user/:id/books` response, never touched by any books write path): the Extension sync then marks books new to the server as shared.
    - Four device-style settings follow the account instead of the browser (#460): `syncArchived`, `autoSyncInterval`, `storePageChipEnabled`, `floatingIconSize`, stored together in their own key `settings:{user_id}` (every field optional; no TTL) — read by `GET /api/user/:id/settings`, written only by `PATCH /api/user/:id/settings` (`settings` overwrites, `ifAbsent` fills only fields the server has no value for), deleted with the account. The client keeps a local copy and follows the server.
+   - Browser push subscriptions for borrow notifications live in `push:{user_id}` (`{ subscriptions: [{ endpoint, p256dh, auth, createdAt, refreshedAt }] }`, at most 10, 30-day `expirationTtl` refreshed on every write) — written by `PUT /api/user/:id/push` / `POST /api/user/:id/push/remove`, pruned / refreshed by the borrow-notify write-back, deleted with the account, never backed up. Only exists when the Worker has VAPID keys (`worker/DEPLOY.md` → 借閱通知（選用）).
    - Changes require explicit "save" action before syncing to server.
 
 2. **Family group** (`family:{family_id}`) — list of member user IDs.
@@ -273,7 +274,7 @@ Family membership is the gate for all features. Without a family, only onboardin
 
 ## API Endpoints
 
-This table is compared against the routes the Worker actually registers by `worker/tests/unit/agentsApiTable.test.ts` (method + path; one row more or fewer fails CI). Descriptions of the 35 `createRoute` rows are each route's `summary` and are not checked; the four Meta rows come from `worker/src/index.ts`.
+This table is compared against the routes the Worker actually registers by `worker/tests/unit/agentsApiTable.test.ts` (method + path; one row more or fewer fails CI). Descriptions of the 38 `createRoute` rows are each route's `summary` and are not checked; the four Meta rows come from `worker/src/index.ts`.
 
 ### Authentication
 
@@ -293,6 +294,9 @@ This table is compared against the routes the Worker actually registers by `work
 | `PUT`    | `/api/user/:id/family-prefs`     | Save per-viewer family-shelf preferences (hidden and/or favorites) |
 | `GET`    | `/api/user/:id/settings`         | Get the caller's account settings                                  |
 | `PATCH`  | `/api/user/:id/settings`         | Update the caller's account settings                               |
+| `GET`    | `/api/user/:id/push`             | Get push notification config                                       |
+| `PUT`    | `/api/user/:id/push`             | Register a push subscription                                       |
+| `POST`   | `/api/user/:id/push/remove`      | Remove a push subscription                                         |
 | `DELETE` | `/api/user/:id`                  | Delete user account                                                |
 
 ### Verification & Login

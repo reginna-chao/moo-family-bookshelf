@@ -143,6 +143,8 @@ export const kvKeys = {
   publicShelves: (userId: string) => `publicshelves:${userId}`,
   newBookDefault: (userId: string) => `newbookdefault:${userId}`,
   accountSettings: (userId: string) => `settings:${userId}`,
+  // Device push addresses; not backed up (`IGNORED`, scripts/kv-backup/format.mjs).
+  pushSubscriptions: (userId: string) => `push:${userId}`,
   publicShelf: (token: string) => `public:${token}`,
 } as const;
 
@@ -372,6 +374,35 @@ export interface AccountSettingsRecord {
   storePageChipEnabled?: BoolFlag;
   floatingIconSize?: FloatingIconSize;
 }
+
+/**
+ * One browser push subscription in `push:{userId}`. `p256dh` / `auth` are the
+ * subscription's base64url keys; `refreshedAt` is the last time a device
+ * re-registered it or a delivery to it succeeded, and an entry older than
+ * `PUSH_SUBSCRIPTION_MAX_AGE_SEC` is dropped on read.
+ */
+export interface PushSubscriptionEntry {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdAt: string;
+  refreshedAt: string;
+}
+
+/**
+ * `push:{userId}` — the account's push subscriptions, one per device. Writers:
+ * `PUT` / `POST .../push/remove` (`routes/userPush.ts`), the borrow-notify
+ * write-back (`services/borrowNotify.ts`) and the account teardown.
+ */
+export interface PushSubscriptionRecord {
+  subscriptions: PushSubscriptionEntry[];
+}
+
+/** Subscriptions kept per account; registering one more drops the least recently refreshed. */
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
+
+/** 30 days: an entry not refreshed for this long is dropped, and the key's `expirationTtl` on every write. */
+export const PUSH_SUBSCRIPTION_MAX_AGE_SEC = 30 * 24 * 60 * 60;
 
 /**
  * Max entries allowed in a single familyShelfPrefs list (v1.5.0+).
