@@ -25,7 +25,7 @@ const LEFT_SESSION: DevicePushOutcome = { status: "off", error: "" };
 
 /** True while this device's stored session is still `userId`'s; logout clears it, and a read that
  *  throws is false. */
-function sessionBelongsTo(userId: string): boolean {
+export function sessionBelongsTo(userId: string): boolean {
   try {
     return localStorage.getItem(USER_ID_KEY) === userId;
   } catch {

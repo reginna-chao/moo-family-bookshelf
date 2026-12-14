@@ -19,3 +19,5 @@ export const DENIED = "通知權限已關閉，請到瀏覽器或系統設定重
 export const LOAD_FAILED = "無法讀取通知設定，請稍後再試";
 
 export const ENABLE_FAILED = "無法開啟通知，請稍後再試";
+
+export const DISABLE_FAILED = "無法關閉通知，請稍後再試";

@@ -21,7 +21,8 @@ import { PwaCreateNotice } from "./components/PwaCreateNotice";
 import { VerifySetupPrompt } from "./components/VerifySetupPrompt";
 import { FamilyDataProvider, useFamilyData } from "./hooks/useFamilyData";
 import { VersionWarning } from "./components/VersionWarning";
-import { getAppEnv } from "./utils/appEnv";
+import { EnvBadge } from "./components/EnvBadge";
+import { useBorrowNotificationClick } from "./hooks/useBorrowNotificationClick";
 import { clearRecoveryCooldown } from "./utils/recoveryCooldown";
 
 type Page = "family-shelf" | "personal-shelf" | "borrow" | "settings";
@@ -51,8 +52,6 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
 }
-
-const APP_ENV = getAppEnv();
 
 const NAV_ITEMS: NavItem[] = [
   { page: "family-shelf", label: "家庭書櫃", icon: Library },
@@ -202,6 +201,7 @@ function MainContent({
 }: MainContentProps) {
   const familyData = useFamilyData();
   const { hasBookshelfUpdates, markBookshelfSeen } = familyData;
+  useBorrowNotificationClick(navigate);
   // incomingPendingCount may be missing in older test mocks — default to 0.
   const incomingPendingCount = familyData.incomingPendingCount ?? 0;
 
@@ -290,17 +290,7 @@ function MainContent({
               </button>
             );
           })}
-          {APP_ENV !== "prod" && (
-            <span
-              className={`absolute -top-2 right-2 text-xs font-bold px-1.5 py-0 rounded-full leading-4 ${
-                APP_ENV === "local"
-                  ? "bg-red-100 text-red-700 border border-red-300"
-                  : "bg-blue-100 text-blue-700 border border-blue-300"
-              }`}
-            >
-              {APP_ENV === "local" ? "LOCAL" : "DEV"}
-            </span>
-          )}
+          <EnvBadge />
         </div>
       </nav>
     </div>

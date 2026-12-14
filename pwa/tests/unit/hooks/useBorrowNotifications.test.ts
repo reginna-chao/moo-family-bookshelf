@@ -4,7 +4,10 @@ import { ApiError, type ApiClient } from "@/api/client";
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import { useBorrowNotifications } from "@/hooks/useBorrowNotifications";
 import { usePushResync } from "@/hooks/usePushResync";
-import { ENABLE_FAILED } from "@/utils/borrowNotificationMessages";
+import {
+  DISABLE_FAILED,
+  ENABLE_FAILED,
+} from "@/utils/borrowNotificationMessages";
 import { readPushMarker, writePushMarker } from "@/utils/pushMarker";
 import { buildRetryMessage } from "@/utils/retryMessage";
 import {
@@ -33,8 +36,11 @@ import {
  * unsubscribes and clears the marker, showing the 429 back-off copy or
  * ENABLE_FAILED.
  *
- * disable: the server is told (a failure is silent: the unsubscribed endpoint
- * stops working anyway), then the device unsubscribes and the marker goes.
+ * disable: the server is told and the device unsubscribes side by side (the
+ * unsubscribe never waits for the server); off once either side worked, the
+ * marker gone. Both failing keeps `on` with DISABLE_FAILED — those rules, and
+ * the "only what it saw at the click" race cases, are in
+ * disableDevicePush.test.ts.
  */
 
 const USER = "a".repeat(64);
@@ -436,6 +442,41 @@ describe("useBorrowNotifications", () => {
       expect(result.current.error).toBe("");
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
       expect(readPushMarker(USER)).toBeNull();
+    });
+
+    it("unsubscribes while busy, before the server answers; a refused server call still ends off", async () => {
+      const sub = makeSubscription(OLD, KEY_A);
+      fake = installFakePush({ subscription: sub });
+      writePushMarker(USER, OLD);
+      let refuse!: (e: Error) => void;
+      remove.mockReturnValueOnce(
+        new Promise((_r, reject) => (refuse = reject)),
+      );
+      const { result } = await renderSettled("on");
+
+      act(() => result.current.disable());
+      await waitFor(() => expect(sub.unsubscribe).toHaveBeenCalledTimes(1));
+
+      expect(result.current.status).toBe("busy");
+      await act(async () => refuse(new ApiError("INTERNAL_ERROR", "boom")));
+      await waitFor(() => expect(result.current.status).toBe("off"));
+      expect(result.current.error).toBe("");
+      expect(readPushMarker(USER)).toBeNull();
+    });
+
+    it("stays on with DISABLE_FAILED when both the server and the browser refuse", async () => {
+      const sub = makeSubscription(OLD, KEY_A);
+      fake = installFakePush({ subscription: sub });
+      writePushMarker(USER, OLD);
+      sub.unsubscribe.mockResolvedValue(false);
+      remove.mockRejectedValue(new ApiError("INTERNAL_ERROR", "boom"));
+      const { result } = await renderSettled("on");
+
+      act(() => result.current.disable());
+
+      await waitFor(() => expect(result.current.error).toBe(DISABLE_FAILED));
+      expect(result.current.status).toBe("on");
+      expect(readPushMarker(USER)?.endpoint).toBe(OLD);
     });
 
     it("removes the device subscription's endpoint when there is no marker", async () => {

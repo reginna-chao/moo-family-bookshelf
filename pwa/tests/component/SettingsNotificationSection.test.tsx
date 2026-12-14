@@ -12,6 +12,7 @@ import { SettingsNotificationSection } from "@/components/SettingsNotificationSe
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import {
   DENIED,
+  DISABLE_FAILED,
   ENABLE_FAILED,
   HINT,
   LOAD_FAILED,
@@ -35,8 +36,10 @@ import {
  * denied / load-failed replace the hint with their own line and disable the
  * switch; busy disables it with `aria-busy`; off / on enable it; not-configured
  * renders nothing at all. A failed switch shows its one-line error under the
- * hint. Copy is asserted against `borrowNotificationMessages.ts` (production);
- * its literals are pinned in the first case.
+ * hint; a failed disable (server and browser both refused) keeps the switch on
+ * with its error, and a click retries. Copy is asserted against
+ * `borrowNotificationMessages.ts` (production); its literals are pinned in the
+ * first case.
  */
 
 const USER = "a".repeat(64);
@@ -90,6 +93,7 @@ describe("SettingsNotificationSection", () => {
       DENIED,
       LOAD_FAILED,
       ENABLE_FAILED,
+      DISABLE_FAILED,
     }).toEqual({
       SECTION_TITLE: "通知",
       SWITCH_LABEL: "借閱通知",
@@ -101,6 +105,7 @@ describe("SettingsNotificationSection", () => {
       DENIED: "通知權限已關閉，請到瀏覽器或系統設定重新開啟",
       LOAD_FAILED: "無法讀取通知設定，請稍後再試",
       ENABLE_FAILED: "無法開啟通知，請稍後再試",
+      DISABLE_FAILED: "無法關閉通知，請稍後再試",
     });
   });
 
@@ -233,6 +238,35 @@ describe("SettingsNotificationSection", () => {
     expect(error).toHaveClass("text-red-600");
     expect(screen.getByText(HINT)).toBeInTheDocument();
     expect(theSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("keeps the switch on with the disable error when both sides refuse, and retries on click", async () => {
+    const sub = makeSubscription(ENDPOINT, KEY);
+    fake = installFakePush({ subscription: sub });
+    writePushMarker(USER, ENDPOINT);
+    sub.unsubscribe.mockResolvedValueOnce(false);
+    remove.mockRejectedValueOnce(new Error("boom"));
+    renderSection();
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "true"),
+    );
+
+    fireEvent.click(theSwitch());
+
+    const error = await screen.findByText(DISABLE_FAILED);
+    expect(error).toHaveClass("text-red-600");
+    expect(screen.queryByText(ENABLE_FAILED)).not.toBeInTheDocument();
+    expect(theSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(theSwitch()).toBeEnabled();
+
+    fireEvent.click(theSwitch());
+
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(sub.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(DISABLE_FAILED)).not.toBeInTheDocument();
   });
 
   it("collapses and keeps the switch state when reopened", async () => {

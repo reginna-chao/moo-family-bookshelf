@@ -3,10 +3,10 @@ import type { ApiClient } from "@/api/client";
 import {
   getDeviceSubscription,
   getPushSupport,
-  releaseDevicePush,
   subscriptionUsesKey,
 } from "@/utils/devicePush";
-import { clearPushMarker, readPushMarker } from "@/utils/pushMarker";
+import { readPushMarker } from "@/utils/pushMarker";
+import { disableDevicePush } from "./disableDevicePush";
 import { enableDevicePush, type DevicePushOutcome } from "./enableDevicePush";
 
 export type BorrowNotificationStatus =
@@ -112,21 +112,4 @@ async function isDeviceOn(userId: string, key: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** Tell the server (a failure is ignored: the unsubscribed endpoint stops working anyway), then
- *  unsubscribe this device and drop the marker. */
-async function disableDevicePush(
-  apiClient: ApiClient,
-  userId: string,
-): Promise<DevicePushOutcome> {
-  const endpoint =
-    readPushMarker(userId)?.endpoint ??
-    (await getDeviceSubscription().catch(() => null))?.endpoint;
-  if (endpoint) {
-    await apiClient.push.remove(userId, endpoint).catch(() => undefined);
-  }
-  await releaseDevicePush();
-  clearPushMarker(userId);
-  return { status: "off", error: "" };
 }

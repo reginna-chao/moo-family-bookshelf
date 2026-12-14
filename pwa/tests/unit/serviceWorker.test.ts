@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, it, expect, vi } from "vitest";
+import { BORROW_NOTIFICATION_CLICK } from "@/hooks/useBorrowNotificationClick";
 
 /**
  * pwa/public/sw.js: the PWA service worker. It is plain JS served as is (not
@@ -20,9 +21,13 @@ import { describe, it, expect, vi } from "vitest";
  * member name) is ever shown. `showNotification` runs inside `event.waitUntil`.
  *
  * notificationclick: closes the notification; a same-origin window is navigated
- * to `/#borrow` and focused (focused even when navigate rejects — an
- * uncontrolled window cannot be navigated); with none, `/#borrow` is opened.
- * The whole chain runs inside `event.waitUntil`.
+ * to `/#borrow`, then posted `{ type: BORROW_NOTIFICATION_CLICK }` (a hash
+ * change does not reload the page, so the page fetches the borrow list itself —
+ * `useBorrowNotificationClick`), then focused. A rejected navigate (an
+ * uncontrolled window) still posts and focuses; a throwing postMessage still
+ * focuses. With no such window, `/#borrow` is opened and nothing is posted.
+ * The whole chain runs inside `event.waitUntil`. The type string in sw.js —
+ * which cannot import app code — is compared with the app constant by source.
  *
  * The install / activate / fetch / message handlers that predate notifications
  * are checked too, so a change to the file cannot silently break them.
@@ -36,6 +41,7 @@ type Listener = (event: unknown) => void;
 interface WindowClient {
   url: string;
   navigate: ReturnType<typeof vi.fn>;
+  postMessage: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
 }
 
@@ -98,6 +104,7 @@ function windowClient(url: string, navigateFails = false): WindowClient {
     navigate: navigateFails
       ? vi.fn(() => Promise.reject(new TypeError("not controlled")))
       : vi.fn(() => Promise.resolve(null)),
+    postMessage: vi.fn(),
     focus: vi.fn(() => Promise.resolve()),
   };
 }
@@ -179,15 +186,23 @@ describe("sw.js notificationclick", () => {
     });
     expect(own.navigate).toHaveBeenCalledWith("/#borrow");
     expect(own.focus).toHaveBeenCalledTimes(1);
+    expect(own.postMessage).toHaveBeenCalledTimes(1);
+    expect(own.postMessage).toHaveBeenCalledWith({
+      type: BORROW_NOTIFICATION_CLICK,
+    });
     expect(own.navigate.mock.invocationCallOrder[0]).toBeLessThan(
+      own.postMessage.mock.invocationCallOrder[0],
+    );
+    expect(own.postMessage.mock.invocationCallOrder[0]).toBeLessThan(
       own.focus.mock.invocationCallOrder[0],
     );
     expect(other.navigate).not.toHaveBeenCalled();
+    expect(other.postMessage).not.toHaveBeenCalled();
     expect(other.focus).not.toHaveBeenCalled();
     expect(sw.clients.openWindow).not.toHaveBeenCalled();
   });
 
-  it("still focuses the window when navigate rejects", async () => {
+  it("still posts and focuses the window when navigate rejects", async () => {
     const own = windowClient(`${ORIGIN}/`, true);
     const sw = loadWorker([own]);
 
@@ -196,8 +211,35 @@ describe("sw.js notificationclick", () => {
     });
 
     expect(own.navigate).toHaveBeenCalledWith("/#borrow");
+    expect(own.postMessage).toHaveBeenCalledWith({
+      type: BORROW_NOTIFICATION_CLICK,
+    });
     expect(own.focus).toHaveBeenCalledTimes(1);
     expect(sw.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("still focuses the window when postMessage throws", async () => {
+    const own = windowClient(`${ORIGIN}/`);
+    own.postMessage.mockImplementation(() => {
+      throw new DOMException("gone", "InvalidStateError");
+    });
+    const sw = loadWorker([own]);
+
+    await sw.dispatch("notificationclick", {
+      notification: { close: vi.fn() },
+    });
+
+    expect(own.postMessage).toHaveBeenCalledTimes(1);
+    expect(own.focus).toHaveBeenCalledTimes(1);
+    expect(sw.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("names the same message type as the app's listener", () => {
+    const declared = SOURCE.match(
+      /const BORROW_CLICK_MESSAGE = "([^"]*)";/,
+    )?.[1];
+
+    expect(declared).toBe(BORROW_NOTIFICATION_CLICK);
   });
 
   it("opens the borrow page when no window of this origin is open", async () => {
@@ -210,6 +252,7 @@ describe("sw.js notificationclick", () => {
 
     expect(sw.clients.openWindow).toHaveBeenCalledWith("/#borrow");
     expect(other.focus).not.toHaveBeenCalled();
+    expect(other.postMessage).not.toHaveBeenCalled();
   });
 });
 

@@ -30,6 +30,9 @@ self.addEventListener("message", (event) => {
 const NOTIFICATION_TITLE = "墨家書櫃";
 const NOTIFICATION_ICON = "/icon-192.png";
 const BORROW_PAGE_URL = "/#borrow";
+// Tells an open window to show the borrow page and fetch it again; must match
+// `BORROW_NOTIFICATION_CLICK` in `pwa/src/hooks/useBorrowNotificationClick.ts`.
+const BORROW_CLICK_MESSAGE = "moo:borrow-notification-click";
 const NOTIFICATION_BODIES = new Map([
   ["borrow-request", "有家人想借你的書，點開查看"],
   ["borrow-lent", "家人已把你申請的書借給你，可以到讀墨查看"],
@@ -81,6 +84,12 @@ async function openBorrowPage() {
     await client.navigate(BORROW_PAGE_URL);
   } catch {
     // An uncontrolled window cannot be navigated from here; bringing it forward still helps.
+  }
+  // A hash change does not reload the page, so the page is asked to fetch the borrow list again.
+  try {
+    client.postMessage({ type: BORROW_CLICK_MESSAGE });
+  } catch {
+    // A window gone meanwhile has nothing to refresh.
   }
   await client.focus();
 }
