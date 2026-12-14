@@ -4,7 +4,9 @@ import { bindHttpVerbs, type RequestFn } from "@/api/httpVerbs";
 /**
  * bindHttpVerbs (PWA): the five verbs `ApiClient` sends every request through.
  * Each passes the path to the bound `request` untouched, with the method and a
- * JSON body (none when the body is absent), and returns its envelope as is.
+ * JSON body (none when the body is absent), and returns its envelope as is. A
+ * plain GET calls `request(path)` with that one argument; a GET's options (e.g.
+ * `{ fresh: true }`) go third, after an absent init.
  */
 
 function setup() {
@@ -23,6 +25,18 @@ describe("bindHttpVerbs", () => {
 
     await expect(http.get("/api/x")).resolves.toBe(envelope);
     expect(request).toHaveBeenCalledWith("/api/x");
+    expect(request.mock.calls[0]).toHaveLength(1);
+  });
+
+  it("passes a GET's options through, with no init", async () => {
+    const { http, request, envelope } = setup();
+
+    await expect(http.get("/api/x", { fresh: true })).resolves.toBe(envelope);
+    expect(request.mock.calls[0]).toEqual([
+      "/api/x",
+      undefined,
+      { fresh: true },
+    ]);
   });
 
   it.each([

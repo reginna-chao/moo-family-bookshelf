@@ -1,23 +1,30 @@
 import type { ApiClient } from "@/api/client";
 import { DISABLE_FAILED } from "@/utils/borrowNotificationMessages";
 import { getDeviceSubscription } from "@/utils/devicePush";
+import { trackPushRemoval } from "@/utils/pendingPushRemoval";
 import { clearPushMarker, readPushMarker } from "@/utils/pushMarker";
 import { sessionBelongsTo, type DevicePushOutcome } from "./enableDevicePush";
 
 const OFF: DevicePushOutcome = { status: "off", error: "" };
 
 /**
- * Tell the server and unsubscribe this device side by side. An account no longer signed in here
- * touches nothing (its logout already cleaned up), and the unsubscribe is issued before any
- * network await, so a later enable — another account's included — is never undone.
- * Off once either side worked; when both fail the marker stays and the switch stays on with an error.
+ * Unsubscribe this device and tell the server. A session that no longer belongs to `userId` — at the
+ * click, or once the subscription lookup returns — touches nothing (its logout already cleaned up,
+ * and another account's enable must never be undone). For the same account the marker is read once,
+ * right after the lookup: the endpoint it names (else the device's) is the one removed, so a marker a
+ * resync rotated meanwhile is still honoured. Nothing awaits between that read and the unsubscribe.
+ * Off as soon as the device has unsubscribed; the server call then finishes in the background,
+ * tracked by `trackPushRemoval` so an enable right after waits for it before registering. When the
+ * device could not unsubscribe, the server decides: off once it removed the subscription, else the
+ * marker stays and the switch stays on with an error. The marker is cleared only while the session
+ * is still this user's and it still names the endpoint read after the lookup — a later enable's
+ * marker survives.
  */
 export async function disableDevicePush(
   apiClient: ApiClient,
   userId: string,
 ): Promise<DevicePushOutcome> {
   if (!sessionBelongsTo(userId)) return OFF;
-  const markerEndpoint = readPushMarker(userId)?.endpoint;
   let sub: PushSubscription | null = null;
   let lookupFailed = false;
   try {
@@ -25,29 +32,54 @@ export async function disableDevicePush(
   } catch {
     lookupFailed = true;
   }
-  const endpoint = markerEndpoint ?? sub?.endpoint;
+  if (!sessionBelongsTo(userId)) return OFF;
+  const seenEndpoint = readPushMarker(userId)?.endpoint;
+  const endpoint = seenEndpoint ?? sub?.endpoint;
   // Keep the unsubscribe ahead of the first network await: Chrome unsubscribes the registration's
   // current subscription, whatever object it is called on.
-  const [removed, released] = await Promise.allSettled([
-    endpoint ? apiClient.push.remove(userId, endpoint) : undefined,
-    lookupFailed ? Promise.reject(new Error("no subscription")) : release(sub),
-  ]);
-  if (removed.status === "rejected" && released.status === "rejected") {
+  const removed = endpoint
+    ? removeOnServer(apiClient, userId, endpoint)
+    : Promise.resolve(true);
+  const released = lookupFailed ? Promise.resolve(false) : release(sub);
+  if (!(await released) && !(await removed)) {
     return { status: "on", error: DISABLE_FAILED };
   }
-  // Only the marker seen at the click goes: an enable meanwhile has written a new one.
-  if (
-    sessionBelongsTo(userId) &&
-    readPushMarker(userId)?.endpoint === markerEndpoint
-  ) {
-    clearPushMarker(userId);
-  }
+  if (stillMarked(userId, seenEndpoint)) clearPushMarker(userId);
   return OFF;
 }
 
-/** Unsubscribe the held subscription; the browser answering `false` counts as a failure. */
-async function release(sub: PushSubscription | null): Promise<void> {
-  if (sub && !(await sub.unsubscribe())) {
-    throw new Error("unsubscribe refused");
+/** Ask the server to drop `endpoint`: true once it did, false on any failure (never rejects). */
+function removeOnServer(
+  apiClient: ApiClient,
+  userId: string,
+  endpoint: string,
+): Promise<boolean> {
+  const removed = apiClient.push.remove(userId, endpoint).then(
+    () => true,
+    () => false,
+  );
+  trackPushRemoval(userId, removed);
+  return removed;
+}
+
+/** The session still belongs to `userId` and its marker still names `seenEndpoint`. */
+function stillMarked(
+  userId: string,
+  seenEndpoint: string | undefined,
+): boolean {
+  return (
+    sessionBelongsTo(userId) &&
+    readPushMarker(userId)?.endpoint === seenEndpoint
+  );
+}
+
+/** Unsubscribe the held subscription: true once none is left, false when the browser answers
+ *  `false` or throws. */
+async function release(sub: PushSubscription | null): Promise<boolean> {
+  if (!sub) return true;
+  try {
+    return await sub.unsubscribe();
+  } catch {
+    return false;
   }
 }

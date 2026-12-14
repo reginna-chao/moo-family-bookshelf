@@ -37,7 +37,12 @@ import {
  * switch; busy disables it with `aria-busy`; off / on enable it; not-configured
  * renders nothing at all. A failed switch shows its one-line error under the
  * hint; a failed disable (server and browser both refused) keeps the switch on
- * with its error, and a click retries. Copy is asserted against
+ * with its error, and a click retries; a disable whose server call has not
+ * answered still turns the switch off and leaves it clickable once the device
+ * has unsubscribed, and turning it on again stays busy until that call answers
+ * (the 10 s bound is covered in useBorrowNotifications.test.ts). A server call
+ * a case leaves unanswered is answered in `afterEach`, or the next case's
+ * enable would wait for it. Copy is asserted against
  * `borrowNotificationMessages.ts` (production); its literals are pinned in the
  * first case.
  */
@@ -53,6 +58,7 @@ const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
 } as unknown as ApiClient;
+const settlers: (() => void)[] = [];
 
 beforeEach(() => {
   localStorage.clear();
@@ -63,7 +69,9 @@ beforeEach(() => {
   remove.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const settle of settlers.splice(0)) settle();
+  await act(() => new Promise((r) => setTimeout(r, 0)));
   fake?.uninstall();
   fake = null;
   delete (navigator as unknown as Record<string, unknown>).userAgent;
@@ -224,6 +232,43 @@ describe("SettingsNotificationSection", () => {
       expect(theSwitch()).toHaveAttribute("aria-checked", "false"),
     );
     expect(remove).toHaveBeenCalledWith(USER, ENDPOINT);
+  });
+
+  it("turns off and stays clickable while the server has not answered the disable; turning on waits for it", async () => {
+    fake = installFakePush({
+      subscription: makeSubscription(ENDPOINT, KEY),
+    });
+    writePushMarker(USER, ENDPOINT);
+    let answer!: () => void;
+    remove.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+    settlers.push(() => answer());
+    renderSection();
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "true"),
+    );
+
+    fireEvent.click(theSwitch());
+
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(theSwitch()).toBeEnabled();
+    expect(theSwitch()).toHaveAttribute("aria-busy", "false");
+
+    fireEvent.click(theSwitch());
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+
+    expect(theSwitch()).toHaveAttribute("aria-busy", "true");
+    expect(theSwitch()).toBeDisabled();
+    expect(register).not.toHaveBeenCalled();
+
+    await act(async () => answer());
+
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(theSwitch()).toBeEnabled();
+    expect(register).toHaveBeenCalledTimes(1);
   });
 
   it("shows a failed switch's error under the hint", async () => {

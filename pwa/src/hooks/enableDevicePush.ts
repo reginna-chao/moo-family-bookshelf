@@ -7,6 +7,7 @@ import {
   subscriptionUsesKey,
   toWireSubscription,
 } from "@/utils/devicePush";
+import { waitForPushRemoval } from "@/utils/pendingPushRemoval";
 import {
   clearPushMarker,
   readPushMarker,
@@ -22,6 +23,8 @@ export interface DevicePushOutcome {
 }
 
 const LEFT_SESSION: DevicePushOutcome = { status: "off", error: "" };
+/** Longest wait for a pending removal: the transport has no timeout, and the switch must not hang. */
+const PENDING_REMOVAL_WAIT_MS = 10_000;
 
 /** True while this device's stored session is still `userId`'s; logout clears it, and a read that
  *  throws is false. */
@@ -34,9 +37,12 @@ export function sessionBelongsTo(userId: string): boolean {
 }
 
 /**
- * Ask, drop any subscription this user did not make, subscribe, mark, then register. The session is
- * re-checked after the prompt and after subscribing: a logout meanwhile ends it as `off`, with any
- * new subscription cancelled and no marker or registration left for the old user.
+ * Ask, drop any subscription this user did not make, subscribe, mark, then register. After the
+ * prompt it first waits (at most `PENDING_REMOVAL_WAIT_MS`) for this user's server removal still
+ * running from a recent disable, so that removal cannot land after the registration and drop it;
+ * another account's removal is never waited for. The session is re-checked after the prompt, after
+ * that wait and after subscribing: a logout meanwhile ends it as `off`, with any new subscription
+ * cancelled and no marker or registration left for the old user.
  */
 export async function enableDevicePush(
   apiClient: ApiClient,
@@ -47,6 +53,9 @@ export async function enableDevicePush(
   if (!sessionBelongsTo(userId)) return LEFT_SESSION;
   if (permission === "denied") return { status: "denied", error: "" };
   if (permission !== "granted") return { status: "off", error: "" };
+  // A removal still running from a recent disable could land after the PUT and drop it.
+  await waitForPushRemoval(userId, PENDING_REMOVAL_WAIT_MS);
+  if (!sessionBelongsTo(userId)) return LEFT_SESSION;
   let sub: PushSubscription;
   try {
     await dropForeignSubscription(userId, key);

@@ -2,15 +2,17 @@
  *  Each sends through the client's `request` and returns the `{ data, error }` envelope as is. */
 
 import type { ApiResponse } from "moo-family-bookshelf-shared/api/types";
+import type { GetOptions } from "./transport";
 
 /** `ApiClient`'s request entry: authenticated, deduplicated for GET (see `./transport`). */
 export type RequestFn = <T>(
   path: string,
   init?: RequestInit,
+  opts?: GetOptions,
 ) => Promise<ApiResponse<T>>;
 
 export interface HttpVerbs {
-  get<T>(path: string): Promise<ApiResponse<T>>;
+  get<T>(path: string, opts?: GetOptions): Promise<ApiResponse<T>>;
   post<T>(path: string, body?: unknown): Promise<ApiResponse<T>>;
   put<T>(path: string, body?: unknown): Promise<ApiResponse<T>>;
   del<T>(path: string, body?: unknown): Promise<ApiResponse<T>>;
@@ -24,8 +26,8 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 /** Bind the five verbs to one client's `request`. */
 export function bindHttpVerbs(request: RequestFn): HttpVerbs {
   return {
-    get<T>(path: string) {
-      return request<T>(path);
+    get<T>(path: string, opts?: GetOptions) {
+      return opts ? request<T>(path, undefined, opts) : request<T>(path);
     },
     post<T>(path: string, body?: unknown) {
       return request<T>(path, jsonInit("POST", body));

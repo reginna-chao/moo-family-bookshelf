@@ -4,7 +4,6 @@
 import { validateEndpointUrl } from "moo-family-bookshelf-shared/api/endpointUrl";
 import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import {
-  sanitizeBorrowRequestText,
   sanitizeFamilyBookshelfText,
   sanitizeFamilyGroupText,
   sanitizeMemberText,
@@ -36,11 +35,7 @@ import type {
   VersionInfo,
 } from "moo-family-bookshelf-shared/api/types";
 import { BorrowStatus } from "moo-family-bookshelf-shared/borrow/types";
-import type {
-  BorrowRequest,
-  CreateBorrowPayload,
-} from "moo-family-bookshelf-shared/borrow/types";
-import { sanitizeBorrowRequests } from "moo-family-bookshelf-shared/borrow/validation";
+import type { CreateBorrowPayload } from "moo-family-bookshelf-shared/borrow/types";
 import {
   sanitizeFamilyMember,
   sanitizeFamilyMembersResponse,
@@ -52,11 +47,12 @@ import { adoptRotatedVerifyToken } from "moo-family-bookshelf-shared/api/verifyT
 import { assertHexId } from "moo-family-bookshelf-shared/api/hexId";
 import { currentSecretBody } from "moo-family-bookshelf-shared/api/currentSecretBody";
 import { DEFAULT_API_ENDPOINT } from "../constants";
+import { borrowRequestApi } from "./borrowRequestApi";
 import { sanitizeEnvelope, unwrap, unwrapVoid } from "./envelopeHelpers";
 import { bindHttpVerbs } from "./httpVerbs";
 import { pushSubscriptionApi } from "./pushSubscriptionApi";
 import { fetchPublicShelf } from "./publicShelfFetch";
-import { ApiTransport } from "./transport";
+import { ApiTransport, type GetOptions } from "./transport";
 import { fetchVersion } from "moo-family-bookshelf-shared/api/versionFetch";
 import { shapeRefreshResponse } from "./refreshResponse";
 
@@ -85,13 +81,16 @@ export { validateEndpointUrl };
 export { BoolFlag, BorrowStatus, ApiError };
 export { PERSONAL_BOOKS_SCHEMA_VERSION } from "moo-family-bookshelf-shared/api/types";
 export type * from "./clientTypes";
+/** Not a wire type: the options `listBorrowRequests` takes (defined in `./transport`). */
+export type { GetOptions };
 
 export class ApiClient {
   private baseUrl: string;
   private transport = new ApiTransport(() => this.baseUrl);
   /** The HTTP verbs every method below sends through (`./httpVerbs`). */
-  private readonly http = bindHttpVerbs(<T>(path: string, init?: RequestInit) =>
-    this.request<T>(path, init),
+  private readonly http = bindHttpVerbs(
+    <T>(path: string, init?: RequestInit, opts?: GetOptions) =>
+      this.request<T>(path, init, false, opts),
   );
 
   constructor(apiUrl?: string) {
@@ -336,35 +335,20 @@ export class ApiClient {
 
   // --- Borrow Requests (v1.1.0) ---
 
-  async createBorrowRequest(
-    familyId: string,
-    payload: CreateBorrowPayload,
-  ): Promise<BorrowRequest> {
-    const res = await this.http.post<BorrowRequest>(
-      `/api/family/${familyId}/borrow`,
-      payload,
-    );
-    return sanitizeRecord(unwrap(res), sanitizeBorrowRequestText);
+  /** The requests themselves live in `./borrowRequestApi`; the methods below keep their names. */
+  private readonly borrow = borrowRequestApi(this.http);
+
+  createBorrowRequest(familyId: string, payload: CreateBorrowPayload) {
+    return this.borrow.create(familyId, payload);
   }
 
-  /** Read as `unknown` until `sanitizeBorrowRequests` checks it; `unwrap` runs first, owning the
-   *  envelope contract (`ApiError` on `error`, `EMPTY_RESPONSE` on missing data). */
-  async listBorrowRequests(familyId: string): Promise<BorrowRequest[]> {
-    const res = await this.http.get<unknown>(`/api/family/${familyId}/borrow`);
-    return sanitizeBorrowRequests(unwrap(res));
+  /** `{ fresh: true }` never reuses a read of the list that was already under way. */
+  listBorrowRequests(familyId: string, opts?: GetOptions) {
+    return this.borrow.list(familyId, opts);
   }
 
-  async updateBorrowStatus(
-    requestId: string,
-    status: BorrowStatus,
-  ): Promise<BorrowRequest> {
-    const res = await this.http.patch<BorrowRequest>(
-      `/api/borrow/${requestId}`,
-      {
-        status,
-      },
-    );
-    return sanitizeRecord(unwrap(res), sanitizeBorrowRequestText);
+  updateBorrowStatus(requestId: string, status: BorrowStatus) {
+    return this.borrow.updateStatus(requestId, status);
   }
 
   /** Read as `unknown` until `sanitizeFamilyMember` checks it (`unwrap` first); an unusable payload
@@ -493,7 +477,8 @@ export class ApiClient {
     path: string,
     init?: RequestInit,
     isRetry = false,
+    opts?: GetOptions,
   ): Promise<ApiResponse<T>> {
-    return this.transport.request<T>(path, init, isRetry);
+    return this.transport.request<T>(path, init, isRetry, opts);
   }
 }

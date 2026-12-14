@@ -37,10 +37,15 @@ import {
  * ENABLE_FAILED.
  *
  * disable: the server is told and the device unsubscribes side by side (the
- * unsubscribe never waits for the server); off once either side worked, the
- * marker gone. Both failing keeps `on` with DISABLE_FAILED — those rules, and
- * the "only what it saw at the click" race cases, are in
- * disableDevicePush.test.ts.
+ * unsubscribe never waits for the server); off as soon as the device has
+ * unsubscribed, the marker gone, while the server call finishes in the
+ * background (a server that never answers leaves the switch usable). An enable
+ * right after stays busy until that server call answers, at most 10 s, so the
+ * late removal cannot drop the new registration; every case that leaves a
+ * server call unanswered settles it in `afterEach`. Only when
+ * the device could not unsubscribe does the server's answer decide; both
+ * failing keeps `on` with DISABLE_FAILED — those rules, and the "only what it
+ * saw at the click" race cases, are in disableDevicePush.test.ts.
  */
 
 const USER = "a".repeat(64);
@@ -55,6 +60,7 @@ const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
 } as unknown as ApiClient;
+const settlers: (() => void)[] = [];
 
 beforeEach(() => {
   localStorage.clear();
@@ -65,7 +71,10 @@ beforeEach(() => {
   remove.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const settle of settlers.splice(0)) settle();
+  await flushMicrotasks();
   fake?.uninstall();
   fake = null;
   delete (navigator as unknown as Record<string, unknown>).userAgent;
@@ -81,6 +90,26 @@ async function renderSettled(expected: string) {
   const hook = render();
   await waitFor(() => expect(hook.result.current.status).toBe(expected));
   return hook;
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 100; i++) await Promise.resolve();
+}
+
+/** The switch turned off while the server call of that disable is still unanswered; `answer` ends
+ *  it, else `afterEach` does (an enable in the next case would otherwise wait for it). */
+async function disabledWithServerPending() {
+  fake = installFakePush({ subscription: makeSubscription(OLD, KEY_A) });
+  writePushMarker(USER, OLD);
+  let answer!: () => void;
+  remove.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+  settlers.push(() => answer());
+  const hook = await renderSettled("on");
+
+  act(() => hook.result.current.disable());
+  await waitFor(() => expect(hook.result.current.status).toBe("off"));
+  expect(readPushMarker(USER)).toBeNull();
+  return { ...hook, answer: () => answer() };
 }
 
 describe("useBorrowNotifications", () => {
@@ -444,7 +473,7 @@ describe("useBorrowNotifications", () => {
       expect(readPushMarker(USER)).toBeNull();
     });
 
-    it("unsubscribes while busy, before the server answers; a refused server call still ends off", async () => {
+    it("turns off once the device unsubscribed, while the server call is still pending; a later refusal changes nothing", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: sub });
       writePushMarker(USER, OLD);
@@ -452,16 +481,62 @@ describe("useBorrowNotifications", () => {
       remove.mockReturnValueOnce(
         new Promise((_r, reject) => (refuse = reject)),
       );
-      const { result } = await renderSettled("on");
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const { result } = await renderSettled("on");
 
-      act(() => result.current.disable());
-      await waitFor(() => expect(sub.unsubscribe).toHaveBeenCalledTimes(1));
+        act(() => result.current.disable());
 
+        await waitFor(() => expect(result.current.status).toBe("off"));
+        expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(remove).toHaveBeenCalledWith(USER, OLD);
+        expect(result.current.error).toBe("");
+        expect(readPushMarker(USER)).toBeNull();
+
+        await act(async () => refuse(new ApiError("INTERNAL_ERROR", "boom")));
+        await act(() => new Promise((r) => setTimeout(r, 0)));
+        expect(result.current.status).toBe("off");
+        expect(result.current.error).toBe("");
+        expect(readPushMarker(USER)).toBeNull();
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    });
+
+    it("keeps an enable right after busy until the disable's server call answers, then turns on", async () => {
+      const { result, answer } = await disabledWithServerPending();
+
+      act(() => result.current.enable());
+      await act(() => new Promise((r) => setTimeout(r, 50)));
       expect(result.current.status).toBe("busy");
-      await act(async () => refuse(new ApiError("INTERNAL_ERROR", "boom")));
-      await waitFor(() => expect(result.current.status).toBe("off"));
-      expect(result.current.error).toBe("");
-      expect(readPushMarker(USER)).toBeNull();
+      expect(register).not.toHaveBeenCalled();
+
+      await act(async () => answer());
+
+      await waitFor(() => expect(result.current.status).toBe("on"));
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(readPushMarker(USER)?.endpoint).toBe(fake!.current()!.endpoint);
+    });
+
+    it("leaves the switch usable when the server never answers the disable: an enable goes ahead after 10 s", async () => {
+      const { result } = await disabledWithServerPending();
+      // No waitFor / findBy from here: RTL cannot see the fake clock.
+      vi.useFakeTimers();
+
+      act(() => result.current.enable());
+      await act(() => vi.advanceTimersByTimeAsync(9_999));
+      expect(result.current.status).toBe("busy");
+      expect(register).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      await act(flushMicrotasks);
+
+      expect(result.current.status).toBe("on");
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(readPushMarker(USER)?.endpoint).toBe(fake!.current()!.endpoint);
     });
 
     it("stays on with DISABLE_FAILED when both the server and the browser refuse", async () => {

@@ -6,8 +6,9 @@ export const BORROW_NOTIFICATION_CLICK = "moo:borrow-notification-click";
 
 /**
  * A tapped borrow notification brings an open window forward without reloading it, so the service
- * worker posts a message: show the borrow page and fetch the requests again. Only a message from
- * this page's own origin with exactly that type counts. Call it inside `FamilyDataProvider`.
+ * worker posts a message: show the borrow page and fetch the requests again — a fresh read, never one
+ * already under way, whose answer could predate the notification. Only a message from this page's
+ * own origin with exactly that type counts. Call it inside `FamilyDataProvider`.
  */
 export function useBorrowNotificationClick(
   navigate: (page: "borrow") => void,
@@ -23,7 +24,7 @@ export function useBorrowNotificationClick(
       if (event.origin !== window.location.origin) return;
       if (!isBorrowClick(event.data)) return;
       navigate("borrow");
-      void refreshBorrowRequests();
+      void refreshBorrowRequests({ fresh: true });
     };
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);
