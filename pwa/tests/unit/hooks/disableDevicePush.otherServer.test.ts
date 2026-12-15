@@ -23,6 +23,11 @@ import {
  * pins that a session stored WITH a host, and a client on that same host, still disables normally,
  * so the negative rows cannot pass just because a stored host is never matched.
  *
+ * With the session on this server, a marker that names another server is not this server's: the
+ * disable sends the device subscription's own endpoint instead of the one that marker names, and
+ * leaves that marker in storage (a control row with this server's marker sends its endpoint and
+ * clears it).
+ *
  * The userId-only rows (logout, another account) live in disableDevicePush.test.ts.
  */
 
@@ -47,6 +52,8 @@ function clientOn(host?: string): ApiClient {
 }
 
 const onServerA = clientOn();
+const SERVER_A = onServerA.getEndpoint();
+const SERVER_B = new ApiClient(HOST_B).getEndpoint();
 
 beforeEach(() => {
   localStorage.clear();
@@ -108,7 +115,7 @@ describe("disableDevicePush on a server the session no longer uses", () => {
     signInOnServerB();
     const subB = makeSubscription(ON_B, KEY);
     fake = installFakePush({ subscription: subB });
-    writePushMarker(USER, ON_B);
+    writePushMarker(USER, SERVER_B, ON_B);
 
     await expect(disableDevicePush(clientOn(HOST_B), USER)).resolves.toEqual({
       status: "off",
@@ -116,14 +123,14 @@ describe("disableDevicePush on a server the session no longer uses", () => {
     });
     expect(remove).toHaveBeenCalledWith(USER, ON_B);
     expect(subB.unsubscribe).toHaveBeenCalledTimes(1);
-    expect(readPushMarker(USER)).toBeNull();
+    expect(readPushMarker(USER, SERVER_B)).toBeNull();
   });
 
   it("a stale tab on server A touches nothing of the session on server B", async () => {
     signInOnServerB();
     const subB = makeSubscription(ON_B, KEY);
     fake = installFakePush({ subscription: subB });
-    writePushMarker(USER, ON_B);
+    writePushMarker(USER, SERVER_B, ON_B);
     const before = snapshotStorage();
 
     await expect(disableDevicePush(onServerA, USER)).resolves.toEqual({
@@ -135,14 +142,14 @@ describe("disableDevicePush on a server the session no longer uses", () => {
     expect(remove).not.toHaveBeenCalled();
     expect(subB.unsubscribe).not.toHaveBeenCalled();
     expect(fake.current()).toBe(subB);
-    expect(readPushMarker(USER)?.endpoint).toBe(ON_B);
+    expect(readPushMarker(USER, SERVER_B)?.endpoint).toBe(ON_B);
     expect(snapshotStorage()).toEqual(before);
   });
 
   it("touches nothing when the account moved to server B during the subscription lookup", async () => {
     const sub = makeSubscription(ON_A, KEY);
     fake = installFakePush({ subscription: sub });
-    writePushMarker(USER, ON_A);
+    writePushMarker(USER, SERVER_A, ON_A);
     const lookup = holdLookup(fake);
     const work = disableDevicePush(onServerA, USER);
     await flush();
@@ -162,7 +169,7 @@ describe("disableDevicePush on a server the session no longer uses", () => {
   it("keeps the marker when the account moved to server B while the server decides", async () => {
     const sub = makeSubscription(ON_A, KEY);
     fake = installFakePush({ subscription: sub });
-    writePushMarker(USER, ON_A);
+    writePushMarker(USER, SERVER_A, ON_A);
     sub.unsubscribe.mockResolvedValue(false);
     const held = holdRemove();
     const work = disableDevicePush(onServerA, USER);
@@ -174,6 +181,40 @@ describe("disableDevicePush on a server the session no longer uses", () => {
     held.resolve();
 
     await expect(work).resolves.toEqual({ status: "off", error: "" });
-    expect(readPushMarker(USER)?.endpoint).toBe(ON_A);
+    expect(readPushMarker(USER, SERVER_A)?.endpoint).toBe(ON_A);
+  });
+});
+
+describe("disableDevicePush with only another server's marker stored", () => {
+  it.each([
+    [
+      "another server's marker: the device's endpoint is sent, the marker kept",
+      SERVER_B,
+      ON_A,
+      true,
+    ],
+    [
+      "control: this server's marker: its endpoint is sent, the marker cleared",
+      SERVER_A,
+      ON_B,
+      false,
+    ],
+  ])("%s", async (_l, markerServer, sent, kept) => {
+    const sub = makeSubscription(ON_A, KEY);
+    fake = installFakePush({ subscription: sub });
+    writePushMarker(USER, markerServer, ON_B);
+    const marker = localStorage.getItem(namespacedKey(USER, "pushEndpoint"));
+
+    await expect(disableDevicePush(onServerA, USER)).resolves.toEqual({
+      status: "off",
+      error: "",
+    });
+
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith(USER, sent);
+    expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(namespacedKey(USER, "pushEndpoint"))).toBe(
+      kept ? marker : null,
+    );
   });
 });

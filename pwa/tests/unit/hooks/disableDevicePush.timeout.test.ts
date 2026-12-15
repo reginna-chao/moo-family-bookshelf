@@ -22,7 +22,8 @@ import {
  * failed (at once, no waiting) or when neither has confirmed within 10 s, the marker kept so the
  * user can retry. A side with nothing to do counts as confirmed: no endpoint and no subscription is
  * off at once, with no request. The 10 s timer is cleared on every path (`timersLeft` is 0 after
- * each outcome).
+ * each outcome). The 10 s run from the click and cover the subscription lookup too
+ * (disableDevicePush.lookupDeadline.test.ts); here the lookup answers at once.
  *
  * A server call that is still running after a timed-out disable stays tracked, so an enable right
  * after still waits for it before registering. Every case runs on fake timers, and every removal it
@@ -44,6 +45,7 @@ const apiClient = {
   // No apiHost is stored, so the session is on the default server (`sessionMatches`).
   getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 const settlers: (() => void)[] = [];
 
 beforeEach(() => {
@@ -88,7 +90,7 @@ function observe<T>(work: Promise<T>) {
 function installMarkedDevice(): FakeSubscription {
   const sub = makeSubscription(OLD, KEY);
   fake = installFakePush({ subscription: sub });
-  writePushMarker(USER, OLD);
+  writePushMarker(USER, SERVER, OLD);
   return sub;
 }
 
@@ -138,7 +140,7 @@ describe("disableDevicePush never hangs", () => {
     expect(state.done).toBe(true);
     expect(state.value).toEqual(OFF);
     expect(remove).toHaveBeenCalledWith(USER, OLD);
-    expect(readPushMarker(USER)).toBeNull();
+    expect(readPushMarker(USER, SERVER)).toBeNull();
     expect(await timersLeft()).toBe(0);
   });
 
@@ -154,7 +156,7 @@ describe("disableDevicePush never hangs", () => {
 
       expect(state.done).toBe(true);
       expect(state.value).toEqual(OFF);
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
       expect(await timersLeft()).toBe(0);
 
       held.reject(new Error("server down"));
@@ -183,7 +185,7 @@ describe("disableDevicePush never hangs", () => {
       const held = holdRemove();
 
       await expectTimesOutAtCap(disableDevicePush(apiClient, USER));
-      expect(readPushMarker(USER)?.endpoint).toBe(OLD);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(OLD);
 
       // The removal is still tracked: an enable right after waits for it before registering.
       const enabling = observe(enableDevicePush(apiClient, USER, KEY));
@@ -209,7 +211,7 @@ describe("disableDevicePush never hangs", () => {
 
     expect(state.done).toBe(true);
     expect(state.value).toEqual(STILL_ON);
-    expect(readPushMarker(USER)?.endpoint).toBe(OLD);
+    expect(readPushMarker(USER, SERVER)?.endpoint).toBe(OLD);
     expect(await timersLeft()).toBe(0);
   });
 
@@ -219,7 +221,7 @@ describe("disableDevicePush never hangs", () => {
     holdRemove();
 
     await expectTimesOutAtCap(disableDevicePush(apiClient, USER));
-    expect(readPushMarker(USER)?.endpoint).toBe(OLD);
+    expect(readPushMarker(USER, SERVER)?.endpoint).toBe(OLD);
   });
 
   it("is on with DISABLE_FAILED at 10 s when the lookup throws and the server never answers", async () => {
@@ -229,7 +231,7 @@ describe("disableDevicePush never hangs", () => {
 
     await expectTimesOutAtCap(disableDevicePush(apiClient, USER));
     expect(remove).toHaveBeenCalledWith(USER, OLD);
-    expect(readPushMarker(USER)?.endpoint).toBe(OLD);
+    expect(readPushMarker(USER, SERVER)?.endpoint).toBe(OLD);
   });
 
   it("ends off at once, sending nothing, when there is no endpoint and no subscription", async () => {

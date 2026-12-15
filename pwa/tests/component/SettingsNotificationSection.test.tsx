@@ -43,7 +43,9 @@ import {
  * (the 10 s bound is covered in useBorrowNotifications.test.ts). A disable that
  * neither the server nor the browser answers within 10 s leaves the switch on,
  * enabled, with the disable error, and a click retries (fake timers from the
- * click on; disableDevicePush.timeout.test.ts has the rules). A server call
+ * click on; disableDevicePush.timeout.test.ts has the rules) — likewise when the
+ * subscription lookup itself never answers (disableDevicePush.lookupDeadline.test.ts).
+ * A server call
  * a case leaves unanswered is answered in `afterEach`, or the next case's
  * enable would wait for it. Copy is asserted against
  * `borrowNotificationMessages.ts` (production); its literals are pinned in the
@@ -63,6 +65,7 @@ const apiClient = {
   // No apiHost is stored, so the session is on the default server (`sessionMatches`).
   getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 const settlers: (() => void)[] = [];
 
 beforeEach(() => {
@@ -225,7 +228,7 @@ describe("SettingsNotificationSection", () => {
     fake = installFakePush({
       subscription: makeSubscription(ENDPOINT, KEY),
     });
-    writePushMarker(USER, ENDPOINT);
+    writePushMarker(USER, SERVER, ENDPOINT);
     renderSection();
     await waitFor(() =>
       expect(theSwitch()).toHaveAttribute("aria-checked", "true"),
@@ -244,7 +247,7 @@ describe("SettingsNotificationSection", () => {
     fake = installFakePush({
       subscription: makeSubscription(ENDPOINT, KEY),
     });
-    writePushMarker(USER, ENDPOINT);
+    writePushMarker(USER, SERVER, ENDPOINT);
     let answer!: () => void;
     remove.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
     settlers.push(() => answer());
@@ -294,7 +297,7 @@ describe("SettingsNotificationSection", () => {
   it("keeps the switch on with the disable error when both sides refuse, and retries on click", async () => {
     const sub = makeSubscription(ENDPOINT, KEY);
     fake = installFakePush({ subscription: sub });
-    writePushMarker(USER, ENDPOINT);
+    writePushMarker(USER, SERVER, ENDPOINT);
     sub.unsubscribe.mockResolvedValueOnce(false);
     remove.mockRejectedValueOnce(new Error("boom"));
     renderSection();
@@ -323,7 +326,7 @@ describe("SettingsNotificationSection", () => {
   it("keeps the switch usable after a disable nobody answered within 10 s, and a retry turns it off", async () => {
     const sub = makeSubscription(ENDPOINT, KEY);
     fake = installFakePush({ subscription: sub });
-    writePushMarker(USER, ENDPOINT);
+    writePushMarker(USER, SERVER, ENDPOINT);
     sub.unsubscribe.mockReturnValueOnce(new Promise<boolean>(() => {}));
     let answer!: () => void;
     remove.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
@@ -356,11 +359,44 @@ describe("SettingsNotificationSection", () => {
     expect(sub.unsubscribe).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the switch usable after a disable whose subscription lookup never answered, and a retry turns it off", async () => {
+    const sub = makeSubscription(ENDPOINT, KEY);
+    fake = installFakePush({ subscription: sub });
+    writePushMarker(USER, SERVER, ENDPOINT);
+    renderSection();
+    await waitFor(() =>
+      expect(theSwitch()).toHaveAttribute("aria-checked", "true"),
+    );
+    fake.pushManager.getSubscription.mockReturnValueOnce(new Promise(() => {}));
+    // Fake timers from here on: no waitFor / findBy* below (see .claude/rules/test.md).
+    vi.useFakeTimers();
+
+    fireEvent.click(theSwitch());
+    await act(() => vi.advanceTimersByTimeAsync(9_999));
+    expect(theSwitch()).toHaveAttribute("aria-busy", "true");
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    expect(screen.getByText(DISABLE_FAILED)).toHaveClass("text-red-600");
+    expect(theSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(theSwitch()).toBeEnabled();
+    expect(remove).not.toHaveBeenCalled();
+
+    fireEvent.click(theSwitch());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(theSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(theSwitch()).toBeEnabled();
+    expect(screen.queryByText(DISABLE_FAILED)).not.toBeInTheDocument();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it("collapses and keeps the switch state when reopened", async () => {
     fake = installFakePush({
       subscription: makeSubscription(ENDPOINT, KEY),
     });
-    writePushMarker(USER, ENDPOINT);
+    writePushMarker(USER, SERVER, ENDPOINT);
     renderSection();
     await waitFor(() =>
       expect(theSwitch()).toHaveAttribute("aria-checked", "true"),

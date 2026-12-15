@@ -8,9 +8,11 @@ import {
 } from "@/utils/devicePush";
 import {
   clearPushMarker,
+  isStoredPushMarker,
   readPushMarker,
   writePushMarker,
 } from "@/utils/pushMarker";
+import { sessionMatches } from "./pushSession";
 
 /** A marked subscription is registered again once its mark is this old, so the server keeps it. */
 const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -18,10 +20,17 @@ const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Keep this device's borrow-notification subscription in step with the server
  * on every session start (rules in order): no session / token / push support →
- * nothing; permission not granted or no subscription → drop the marker; a
- * subscription without this user's marker → unsubscribe (never register it);
- * a marked one made with another server key → unsubscribe and drop the marker;
- * otherwise register again when the endpoint changed or the mark is a week old.
+ * nothing; permission not granted → drop the marker; once the subscription
+ * lookup returns, a session that no longer matches (`sessionMatches`: same
+ * userId AND the stored session's server is `apiClient`'s) → nothing; no
+ * subscription → drop the marker; a subscription without this user's marker
+ * for `apiClient`'s server (none, an older-format one, another server's) →
+ * unsubscribe (never register it); a marked one made with another server key →
+ * unsubscribe and drop the marker; otherwise, while the session still matches
+ * after reading the server's key, register again when the endpoint changed or
+ * the mark is a week old, then refresh the mark only while the session still
+ * matches and the stored mark is still the one read before (a disable or an
+ * enable meanwhile owns it).
  */
 export function usePushResync(
   apiClient: ApiClient,
@@ -50,23 +59,25 @@ async function resyncPush(
       return;
     }
     const sub = await getDeviceSubscription();
-    if (isCancelled()) return;
-    const marker = readPushMarker(userId);
+    if (isCancelled() || !sessionMatches(userId, apiClient)) return;
+    const server = apiClient.getEndpoint();
     if (!sub) {
-      if (marker) clearPushMarker(userId);
+      // Nothing on the device to deliver to, so no marker of any server holds.
+      clearPushMarker(userId);
       return;
     }
+    const marker = readPushMarker(userId, server);
     // Acts on the judged `sub` only: a re-read could pick up one an enable made meanwhile.
     if (!marker) {
       await sub.unsubscribe().catch(() => false);
       return;
     }
     const config = await apiClient.push.getConfig(userId);
-    if (isCancelled() || !config) return;
+    if (isCancelled() || !config || !sessionMatches(userId, apiClient)) return;
     if (!subscriptionUsesKey(sub, config.vapidPublicKey)) {
       await sub.unsubscribe().catch(() => false);
       // An enable that ran meanwhile rewrote the marker for its new subscription: keep that one.
-      if (readPushMarker(userId)?.endpoint === marker.endpoint) {
+      if (readPushMarker(userId, server)?.endpoint === marker.endpoint) {
         clearPushMarker(userId);
       }
       return;
@@ -76,7 +87,11 @@ async function resyncPush(
     const wire = toWireSubscription(sub);
     if (!wire) return;
     await apiClient.push.register(userId, wire);
-    if (!isCancelled()) writePushMarker(userId, wire.endpoint);
+    // A login on another server meanwhile may have written its own marker: never overwrite it.
+    if (isCancelled() || !sessionMatches(userId, apiClient)) return;
+    // A disable (marker cleared) or a new enable (marker rewritten) during the PUT owns it now.
+    if (!isStoredPushMarker(userId, marker)) return;
+    writePushMarker(userId, server, wire.endpoint);
   } catch {
     // Offline, refused or rate-limited: the next session start tries again.
   }

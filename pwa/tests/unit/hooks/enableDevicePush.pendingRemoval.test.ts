@@ -44,6 +44,7 @@ const apiClient = {
   // No apiHost is stored, so the session is on the default server (`sessionMatches`).
   getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 const settlers: (() => void)[] = [];
 
 beforeEach(() => {
@@ -68,7 +69,7 @@ afterEach(async () => {
 function installMarkedDevice() {
   const sub = makeSubscription(OLD, KEY);
   fake = installFakePush({ subscription: sub });
-  writePushMarker(USER_A, OLD);
+  writePushMarker(USER_A, SERVER, OLD);
   return sub;
 }
 
@@ -119,7 +120,7 @@ async function disableWithHeldRemoval() {
 function expectNotSubscribedYet(): void {
   expect(fake!.pushManager.subscribe).not.toHaveBeenCalled();
   expect(register).not.toHaveBeenCalled();
-  expect(readPushMarker(USER_A)).toBeNull();
+  expect(readPushMarker(USER_A, SERVER)).toBeNull();
 }
 
 function expectRegisteredFresh(userId: string): void {
@@ -131,7 +132,7 @@ function expectRegisteredFresh(userId: string): void {
   expect(register.mock.calls[0][1]).toMatchObject({
     endpoint: fresh!.endpoint,
   });
-  expect(readPushMarker(userId)?.endpoint).toBe(fresh!.endpoint);
+  expect(readPushMarker(userId, SERVER)?.endpoint).toBe(fresh!.endpoint);
 }
 
 describe("enableDevicePush after a disable whose server removal is still running", () => {
@@ -233,7 +234,7 @@ describe("enableDevicePush after a disable whose server removal is still running
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
       expectNotSubscribedYet();
-      expect(readPushMarker(USER_B)).toBeNull();
+      expect(readPushMarker(USER_B, SERVER)).toBeNull();
       expect(fake!.current()).toBeNull();
     },
   );
@@ -242,7 +243,7 @@ describe("enableDevicePush after a disable whose server removal is still running
     installMarkedDevice();
     const first = await disableWithHeldRemoval();
     // Another tab marks a new endpoint, and the switch is turned off again.
-    writePushMarker(USER_A, ROTATED);
+    writePushMarker(USER_A, SERVER, ROTATED);
     const second = holdRemove();
     await expect(disableDevicePush(apiClient, USER_A)).resolves.toEqual({
       status: "off",

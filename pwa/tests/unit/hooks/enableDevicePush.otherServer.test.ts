@@ -27,6 +27,11 @@ import {
  * a client on that host still turns on, so the negative rows cannot pass because a stored host is
  * never matched.
  *
+ * With the session on this server, a subscription the device holds whose marker names another
+ * server (this account's earlier session there) is not this server's, so it is dropped before
+ * subscribing, and the new marker names this server; a control row with this server's marker keeps
+ * the subscription.
+ *
  * The userId-only rows (logout, another account, unreadable storage) live in
  * enableDevicePush.test.ts; the pending-removal wait itself in enableDevicePush.pendingRemoval.test.ts.
  */
@@ -54,6 +59,8 @@ function clientOn(host?: string): ApiClient {
 }
 
 const onServerA = clientOn();
+const SERVER_A = onServerA.getEndpoint();
+const SERVER_B = new ApiClient(HOST_B).getEndpoint();
 
 beforeEach(() => {
   localStorage.clear();
@@ -80,6 +87,11 @@ function signInOnServerB(): void {
   localStorage.setItem(namespacedKey(USER, "apiHost"), HOST_B);
 }
 
+/** The raw stored marker, whichever server it names (null when none is stored). */
+function storedMarker(): string | null {
+  return localStorage.getItem(namespacedKey(USER, "pushEndpoint"));
+}
+
 function expectNothingRegistered(): void {
   expect(register).not.toHaveBeenCalled();
 }
@@ -93,14 +105,16 @@ describe("enableDevicePush on a server the session no longer uses", () => {
       enableDevicePush(clientOn(HOST_B), USER, KEY_B),
     ).resolves.toEqual({ status: "on", error: "" });
     expect(register).toHaveBeenCalledTimes(1);
-    expect(readPushMarker(USER)?.endpoint).toBe(fake.created[0].endpoint);
+    expect(readPushMarker(USER, SERVER_B)?.endpoint).toBe(
+      fake.created[0].endpoint,
+    );
   });
 
   it("a stale tab on server A ends off after the prompt and leaves server B's subscription alone", async () => {
     signInOnServerB();
     const subB = makeSubscription(ON_B, KEY_B);
     fake = installFakePush({ subscription: subB });
-    writePushMarker(USER, ON_B);
+    writePushMarker(USER, SERVER_B, ON_B);
 
     await expect(enableDevicePush(onServerA, USER, KEY_A)).resolves.toEqual({
       status: "off",
@@ -111,13 +125,13 @@ describe("enableDevicePush on a server the session no longer uses", () => {
     expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
     expect(subB.unsubscribe).not.toHaveBeenCalled();
     expect(fake.current()).toBe(subB);
-    expect(readPushMarker(USER)?.endpoint).toBe(ON_B);
+    expect(readPushMarker(USER, SERVER_B)?.endpoint).toBe(ON_B);
     expectNothingRegistered();
   });
 
   it("a stale tab ends off at once, without waiting for a removal still running, once server B holds the session", async () => {
     fake = installFakePush({ subscription: makeSubscription(ON_A, KEY_A) });
-    writePushMarker(USER, ON_A);
+    writePushMarker(USER, SERVER_A, ON_A);
     let answerRemoval!: () => void;
     remove.mockReturnValueOnce(new Promise<void>((r) => (answerRemoval = r)));
     settlers.push(() => answerRemoval());
@@ -138,7 +152,7 @@ describe("enableDevicePush on a server the session no longer uses", () => {
   it("ends off with nothing subscribed when the account moves to server B during the pending-removal wait", async () => {
     const subA = makeSubscription(ON_A, KEY_A);
     fake = installFakePush({ subscription: subA });
-    writePushMarker(USER, ON_A);
+    writePushMarker(USER, SERVER_A, ON_A);
     let answerRemoval!: () => void;
     remove.mockReturnValueOnce(new Promise<void>((r) => (answerRemoval = r)));
     settlers.push(() => answerRemoval());
@@ -157,7 +171,7 @@ describe("enableDevicePush on a server the session no longer uses", () => {
     await expect(work).resolves.toEqual({ status: "off", error: "" });
     expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
     expect(fake.current()).toBeNull();
-    expect(readPushMarker(USER)).toBeNull();
+    expect(storedMarker()).toBeNull();
     expectNothingRegistered();
   });
 
@@ -178,7 +192,39 @@ describe("enableDevicePush on a server the session no longer uses", () => {
 
     await expect(work).resolves.toEqual({ status: "off", error: "" });
     expect(fresh.unsubscribe).toHaveBeenCalledTimes(1);
-    expect(readPushMarker(USER)).toBeNull();
+    expect(storedMarker()).toBeNull();
     expectNothingRegistered();
   });
+});
+
+describe("enableDevicePush with a subscription marked for another server", () => {
+  it.each([
+    ["another server's", 1, SERVER_B],
+    ["control: this server's", 0, SERVER_A],
+  ])(
+    "a subscription with %s marker is dropped %i time(s) before subscribing; the new marker names this server",
+    async (_l, dropped, markerServer) => {
+      const existing = makeSubscription(ON_A, KEY_A);
+      fake = installFakePush({ subscription: existing });
+      writePushMarker(USER, markerServer, ON_A);
+
+      await expect(enableDevicePush(onServerA, USER, KEY_A)).resolves.toEqual({
+        status: "on",
+        error: "",
+      });
+
+      expect(existing.unsubscribe).toHaveBeenCalledTimes(dropped);
+      if (dropped) {
+        expect(existing.unsubscribe.mock.invocationCallOrder[0]).toBeLessThan(
+          fake.pushManager.subscribe.mock.invocationCallOrder[0],
+        );
+      }
+      const registered = register.mock.calls[0][1].endpoint;
+      expect(registered).toBe(fake.current()!.endpoint);
+      expect(JSON.parse(storedMarker()!)).toMatchObject({
+        endpoint: registered,
+        server: SERVER_A,
+      });
+    },
+  );
 });

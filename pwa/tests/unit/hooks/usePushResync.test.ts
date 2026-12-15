@@ -1,8 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import type { ApiClient } from "@/api/client";
+import { ApiClient } from "@/api/client";
+import { namespacedKey, USER_ID_KEY } from "@/hooks/authStorage";
 import { usePushResync } from "@/hooks/usePushResync";
-import { readPushMarker, writePushMarker } from "@/utils/pushMarker";
+import {
+  clearPushMarker,
+  readPushMarker,
+  writePushMarker,
+} from "@/utils/pushMarker";
 import {
   installFakePush,
   makeSubscription,
@@ -22,8 +27,12 @@ import {
  *     (only the switch's `enable` may opt a user in; it may be another account's);
  *  5. marked: read the server key — null → stop; another key → unsubscribe and
  *     drop the marker; else register again when the endpoint changed or the mark
- *     is 7+ days old, and refresh the mark.
- * Results landing after unmount are ignored (`cancelled`).
+ *     is 7+ days old, and refresh the mark — only while the stored mark is still
+ *     exactly the one read before the PUT: a disable that cleared it, or an enable
+ *     that rewrote it (new endpoint, or the same endpoint at a new time), keeps it.
+ * Results landing after unmount are ignored (`cancelled`). Every marker here
+ * names the client's server and the session is left alone; markers for another
+ * server and session changes are in usePushResync.otherServer.test.ts.
  */
 
 const USER = "a".repeat(64);
@@ -31,16 +40,22 @@ const KEY_A = makeVapidKey(1);
 const KEY_B = makeVapidKey(2);
 const DAY = 24 * 60 * 60 * 1000;
 const ENDPOINT = "https://push.example/a";
+const MARKER_KEY = namespacedKey(USER, "pushEndpoint");
 
 let fake: FakePush | null = null;
 const getConfig = vi.fn();
 const register = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove: vi.fn() },
+  // No apiHost is stored, so the session is on the default server (`sessionMatches`).
+  getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 
 beforeEach(() => {
   localStorage.clear();
+  // The resync re-checks that the stored session is still USER's on this server.
+  localStorage.setItem(USER_ID_KEY, USER);
   getConfig.mockReset().mockResolvedValue({ vapidPublicKey: KEY_A });
   register.mockReset().mockResolvedValue(undefined);
 });
@@ -77,7 +92,7 @@ describe("usePushResync", () => {
       ["no authToken", USER, null],
     ])("with %s, sends nothing and touches nothing", async (_l, u, t) => {
       const sub = subscribed();
-      writePushMarker(USER, "https://push.example/old", 0);
+      writePushMarker(USER, SERVER, "https://push.example/old", 0);
 
       render(u, t);
       await settle();
@@ -86,22 +101,22 @@ describe("usePushResync", () => {
       expect(getConfig).not.toHaveBeenCalled();
       expect(register).not.toHaveBeenCalled();
       expect(sub.unsubscribe).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).not.toBeNull();
+      expect(readPushMarker(USER, SERVER)).not.toBeNull();
     });
 
     it("does nothing when push is unsupported", async () => {
-      writePushMarker(USER, ENDPOINT, 0);
+      writePushMarker(USER, SERVER, ENDPOINT, 0);
 
       render();
       await settle();
 
       expect(getConfig).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).not.toBeNull();
+      expect(readPushMarker(USER, SERVER)).not.toBeNull();
     });
 
     it("runs once the token arrives", async () => {
       subscribed();
-      writePushMarker(USER, ENDPOINT, Date.now() - 8 * DAY);
+      writePushMarker(USER, SERVER, ENDPOINT, Date.now() - 8 * DAY);
       const { rerender } = render(USER, null);
       await settle();
       expect(register).not.toHaveBeenCalled();
@@ -117,11 +132,11 @@ describe("usePushResync", () => {
     async (permission) => {
       const sub = makeSubscription(ENDPOINT, KEY_A);
       fake = installFakePush({ permission, subscription: sub });
-      writePushMarker(USER, ENDPOINT, Date.now());
+      writePushMarker(USER, SERVER, ENDPOINT, Date.now());
 
       render();
 
-      await waitFor(() => expect(readPushMarker(USER)).toBeNull());
+      await waitFor(() => expect(readPushMarker(USER, SERVER)).toBeNull());
       await settle();
       expect(getConfig).not.toHaveBeenCalled();
       expect(sub.unsubscribe).not.toHaveBeenCalled();
@@ -130,18 +145,18 @@ describe("usePushResync", () => {
 
   it("rule 3: no device subscription drops the marker", async () => {
     fake = installFakePush();
-    writePushMarker(USER, ENDPOINT, Date.now());
+    writePushMarker(USER, SERVER, ENDPOINT, Date.now());
 
     render();
 
-    await waitFor(() => expect(readPushMarker(USER)).toBeNull());
+    await waitFor(() => expect(readPushMarker(USER, SERVER)).toBeNull());
     expect(getConfig).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
   });
 
   it("rule 4: a subscription without this user's marker is unsubscribed, never registered", async () => {
     const sub = subscribed();
-    writePushMarker("b".repeat(64), ENDPOINT, Date.now());
+    writePushMarker("b".repeat(64), SERVER, ENDPOINT, Date.now());
 
     render();
 
@@ -149,13 +164,13 @@ describe("usePushResync", () => {
     await settle();
     expect(getConfig).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
-    expect(readPushMarker(USER)).toBeNull();
+    expect(readPushMarker(USER, SERVER)).toBeNull();
   });
 
   describe("rule 5: a marked subscription", () => {
     it("stops when the server has no notifications set up", async () => {
       const sub = subscribed();
-      writePushMarker(USER, "https://push.example/old", 0);
+      writePushMarker(USER, SERVER, "https://push.example/old", 0);
       getConfig.mockResolvedValue(null);
 
       render();
@@ -164,16 +179,18 @@ describe("usePushResync", () => {
 
       expect(register).not.toHaveBeenCalled();
       expect(sub.unsubscribe).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)?.endpoint).toBe("https://push.example/old");
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(
+        "https://push.example/old",
+      );
     });
 
     it("made with another server key is unsubscribed and its marker dropped", async () => {
       const sub = subscribed(KEY_B);
-      writePushMarker(USER, ENDPOINT, Date.now());
+      writePushMarker(USER, SERVER, ENDPOINT, Date.now());
 
       render();
 
-      await waitFor(() => expect(readPushMarker(USER)).toBeNull());
+      await waitFor(() => expect(readPushMarker(USER, SERVER)).toBeNull());
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
       expect(register).not.toHaveBeenCalled();
     });
@@ -181,14 +198,18 @@ describe("usePushResync", () => {
     it("with the same endpoint and a fresh mark sends nothing", async () => {
       subscribed();
       const at = Date.now() - 6 * DAY;
-      writePushMarker(USER, ENDPOINT, at);
+      writePushMarker(USER, SERVER, ENDPOINT, at);
 
       render();
       await waitFor(() => expect(getConfig).toHaveBeenCalled());
       await settle();
 
       expect(register).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toEqual({ endpoint: ENDPOINT, at });
+      expect(readPushMarker(USER, SERVER)).toEqual({
+        endpoint: ENDPOINT,
+        at,
+        server: SERVER,
+      });
     });
 
     it.each([
@@ -198,37 +219,41 @@ describe("usePushResync", () => {
       "registers again when %s and refreshes the mark",
       async (_l, endpoint, age) => {
         subscribed();
-        writePushMarker(USER, endpoint, Date.now() - age);
+        writePushMarker(USER, SERVER, endpoint, Date.now() - age);
         const before = Date.now();
 
         render();
 
         await waitFor(() =>
-          expect(readPushMarker(USER)?.endpoint).toBe(ENDPOINT),
+          expect(readPushMarker(USER, SERVER)?.endpoint).toBe(ENDPOINT),
         );
         expect(register).toHaveBeenCalledWith(USER, {
           endpoint: ENDPOINT,
           keys: { p256dh: "p256dh-key", auth: "auth-key" },
         });
-        expect(readPushMarker(USER)!.at).toBeGreaterThanOrEqual(before);
+        expect(readPushMarker(USER, SERVER)!.at).toBeGreaterThanOrEqual(before);
       },
     );
 
     it("keeps the old mark when the register fails", async () => {
       subscribed();
-      writePushMarker(USER, ENDPOINT, 1);
+      writePushMarker(USER, SERVER, ENDPOINT, 1);
       register.mockRejectedValue(new Error("429"));
 
       render();
       await waitFor(() => expect(register).toHaveBeenCalled());
       await settle();
 
-      expect(readPushMarker(USER)).toEqual({ endpoint: ENDPOINT, at: 1 });
+      expect(readPushMarker(USER, SERVER)).toEqual({
+        endpoint: ENDPOINT,
+        at: 1,
+        server: SERVER,
+      });
     });
 
     it("keeps everything when reading the server key fails", async () => {
       const sub = subscribed();
-      writePushMarker(USER, ENDPOINT, 1);
+      writePushMarker(USER, SERVER, ENDPOINT, 1);
       getConfig.mockRejectedValue(new Error("offline"));
 
       render();
@@ -236,7 +261,11 @@ describe("usePushResync", () => {
       await settle();
 
       expect(sub.unsubscribe).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toEqual({ endpoint: ENDPOINT, at: 1 });
+      expect(readPushMarker(USER, SERVER)).toEqual({
+        endpoint: ENDPOINT,
+        at: 1,
+        server: SERVER,
+      });
     });
   });
 
@@ -266,7 +295,7 @@ describe("usePushResync", () => {
       ["control: nothing else runs", false],
     ])("rule 5, another key: %s", async (_l, concurrentEnable) => {
       const judged = subscribed(KEY_B);
-      writePushMarker(USER, ENDPOINT, 1);
+      writePushMarker(USER, SERVER, ENDPOINT, 1);
       let answer!: (v: unknown) => void;
       getConfig.mockReturnValue(new Promise((r) => (answer = r)));
 
@@ -279,7 +308,7 @@ describe("usePushResync", () => {
           applicationServerKey: Buffer.from(KEY_A, "base64url"),
         });
         replacement = fake!.created[0];
-        writePushMarker(USER, replacement.endpoint);
+        writePushMarker(USER, SERVER, replacement.endpoint);
       }
       answer({ vapidPublicKey: KEY_A });
 
@@ -289,11 +318,70 @@ describe("usePushResync", () => {
       if (replacement) {
         expect(replacement.unsubscribe).not.toHaveBeenCalled();
         expect(fake!.current()).toBe(replacement);
-        expect(readPushMarker(USER)?.endpoint).toBe(replacement.endpoint);
+        expect(readPushMarker(USER, SERVER)?.endpoint).toBe(
+          replacement.endpoint,
+        );
       } else {
-        expect(readPushMarker(USER)).toBeNull();
+        expect(readPushMarker(USER, SERVER)).toBeNull();
       }
     });
+  });
+
+  describe("rule 5: the mark is refreshed only if nothing changed it during the register", () => {
+    /** A stale mark (at 1) on `markedEndpoint`, with the register pending. */
+    async function registerPending(markedEndpoint = ENDPOINT) {
+      subscribed();
+      writePushMarker(USER, SERVER, markedEndpoint, 1);
+      let done!: () => void;
+      register.mockReturnValue(new Promise<void>((r) => (done = r)));
+      render();
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+      return { done: () => done() };
+    }
+
+    it.each<[string, () => void]>([
+      ["a disable clears it", () => clearPushMarker(USER)],
+      [
+        "an enable rewrites it for a new endpoint",
+        () => writePushMarker(USER, SERVER, "https://push.example/new", 5),
+      ],
+      [
+        "an enable rewrites it for the same endpoint at a new time",
+        () => writePushMarker(USER, SERVER, ENDPOINT, 5),
+      ],
+    ])("when %s, it stays exactly as that left it", async (_l, change) => {
+      const { done } = await registerPending();
+
+      change();
+      const stored = localStorage.getItem(MARKER_KEY);
+      done();
+      await settle();
+
+      expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+    });
+
+    it.each([
+      ["the same endpoint", ENDPOINT],
+      ["an older endpoint", "https://push.example/old"],
+    ])(
+      "control: an untouched stale mark on %s becomes the registered endpoint, this server and now",
+      async (_l, markedEndpoint) => {
+        const { done } = await registerPending(markedEndpoint);
+
+        const before = Date.now();
+        done();
+        await settle();
+
+        const stored = JSON.parse(localStorage.getItem(MARKER_KEY)!);
+        expect(stored).toEqual({
+          endpoint: ENDPOINT,
+          server: SERVER,
+          at: expect.any(Number),
+        });
+        expect(stored.at).toBeGreaterThanOrEqual(before);
+        expect(stored.at).toBeLessThanOrEqual(Date.now());
+      },
+    );
   });
 
   describe("never throws when the browser refuses to unsubscribe", () => {
@@ -319,20 +407,20 @@ describe("usePushResync", () => {
 
     it("rule 5: a marked one made with another key still loses its marker", async () => {
       const sub = refusingSubscription(KEY_B);
-      writePushMarker(USER, ENDPOINT, 1);
+      writePushMarker(USER, SERVER, ENDPOINT, 1);
 
       render();
 
       await waitFor(() => expect(sub.unsubscribe).toHaveBeenCalledTimes(1));
       await settle();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
       expect(register).not.toHaveBeenCalled();
     });
   });
 
   it("ignores a server key that lands after unmount", async () => {
     const sub = subscribed(KEY_B);
-    writePushMarker(USER, ENDPOINT, 1);
+    writePushMarker(USER, SERVER, ENDPOINT, 1);
     let answer!: (v: unknown) => void;
     getConfig.mockReturnValue(new Promise((r) => (answer = r)));
 
@@ -344,12 +432,16 @@ describe("usePushResync", () => {
 
     expect(sub.unsubscribe).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
-    expect(readPushMarker(USER)).toEqual({ endpoint: ENDPOINT, at: 1 });
+    expect(readPushMarker(USER, SERVER)).toEqual({
+      endpoint: ENDPOINT,
+      at: 1,
+      server: SERVER,
+    });
   });
 
   it("does not refresh the mark when the register lands after unmount", async () => {
     subscribed();
-    writePushMarker(USER, ENDPOINT, 1);
+    writePushMarker(USER, SERVER, ENDPOINT, 1);
     let done!: () => void;
     register.mockReturnValue(new Promise<void>((r) => (done = r)));
 
@@ -359,6 +451,10 @@ describe("usePushResync", () => {
     done();
     await settle();
 
-    expect(readPushMarker(USER)).toEqual({ endpoint: ENDPOINT, at: 1 });
+    expect(readPushMarker(USER, SERVER)).toEqual({
+      endpoint: ENDPOINT,
+      at: 1,
+      server: SERVER,
+    });
   });
 });

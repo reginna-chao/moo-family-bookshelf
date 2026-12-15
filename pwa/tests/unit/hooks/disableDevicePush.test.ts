@@ -57,6 +57,7 @@ const apiClient = {
   // No apiHost is stored, so the session is on the default server (`sessionMatches`).
   getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 const settlers: (() => void)[] = [];
 
 beforeEach(() => {
@@ -79,7 +80,7 @@ afterEach(async () => {
 function installMarkedDevice() {
   const sub = makeSubscription(OLD, KEY);
   fake = installFakePush({ subscription: sub });
-  writePushMarker(USER_A, OLD);
+  writePushMarker(USER_A, SERVER, OLD);
   return sub;
 }
 
@@ -138,7 +139,7 @@ describe("disableDevicePush", () => {
       held.reject(new Error("server down"));
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
       expect(fake!.current()).toBeNull();
     });
 
@@ -151,19 +152,19 @@ describe("disableDevicePush", () => {
         error: "",
       });
       expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
 
     it("ends off when the server refused and the device holds nothing to unsubscribe", async () => {
       fake = installFakePush();
-      writePushMarker(USER_A, OLD);
+      writePushMarker(USER_A, SERVER, OLD);
       remove.mockRejectedValue(new Error("server down"));
 
       await expect(disableDevicePush(apiClient, USER_A)).resolves.toEqual({
         status: "off",
         error: "",
       });
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
   });
 
@@ -196,7 +197,7 @@ describe("disableDevicePush", () => {
           error: DISABLE_FAILED,
         });
         expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-        expect(readPushMarker(USER_A)?.endpoint).toBe(OLD);
+        expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(OLD);
       },
     );
   });
@@ -213,7 +214,7 @@ describe("disableDevicePush", () => {
       async (_label, setSession) => {
         const subB = makeSubscription(OLD, KEY);
         fake = installFakePush({ subscription: subB });
-        writePushMarker(USER_B, OLD);
+        writePushMarker(USER_B, SERVER, OLD);
         setSession();
 
         await expect(disableDevicePush(apiClient, USER_A)).resolves.toEqual({
@@ -224,7 +225,7 @@ describe("disableDevicePush", () => {
         expect(fake.pushManager.getSubscription).not.toHaveBeenCalled();
         expect(subB.unsubscribe).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
-        expect(readPushMarker(USER_B)?.endpoint).toBe(OLD);
+        expect(readPushMarker(USER_B, SERVER)?.endpoint).toBe(OLD);
         expect(fake.current()).toBe(subB);
       },
     );
@@ -247,14 +248,14 @@ describe("disableDevicePush", () => {
       const subB = fake!.current();
       expect(subB).not.toBeNull();
       expect(subB).not.toBe(subA);
-      expect(readPushMarker(USER_B)?.endpoint).toBe(subB!.endpoint);
+      expect(readPushMarker(USER_B, SERVER)?.endpoint).toBe(subB!.endpoint);
 
       held.resolve();
       await work;
 
       expect(subB!.unsubscribe).not.toHaveBeenCalled();
       expect(fake!.current()).toBe(subB);
-      expect(readPushMarker(USER_B)?.endpoint).toBe(subB!.endpoint);
+      expect(readPushMarker(USER_B, SERVER)?.endpoint).toBe(subB!.endpoint);
       expect(subA.unsubscribe).toHaveBeenCalledTimes(1);
     });
 
@@ -276,7 +277,7 @@ describe("disableDevicePush", () => {
       const fresh = fake!.current();
       expect(fresh?.endpoint).not.toBe(OLD);
       expect(register).toHaveBeenCalledTimes(1);
-      expect(readPushMarker(USER_A)?.endpoint).toBe(fresh!.endpoint);
+      expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(fresh!.endpoint);
       expect(fresh!.unsubscribe).not.toHaveBeenCalled();
     });
   });
@@ -291,19 +292,19 @@ describe("disableDevicePush", () => {
       ).resolves.toEqual({ status: "off", error: "" });
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
       expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
 
     it("ends off without waiting when the device holds no subscription", async () => {
       fake = installFakePush();
-      writePushMarker(USER_A, OLD);
+      writePushMarker(USER_A, SERVER, OLD);
       holdRemove();
 
       await expect(
         settledOrPending(disableDevicePush(apiClient, USER_A)),
       ).resolves.toEqual({ status: "off", error: "" });
       expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
 
     it("swallows a server refusal that arrives after the outcome", async () => {
@@ -322,7 +323,7 @@ describe("disableDevicePush", () => {
         await flush();
 
         expect(unhandled).toEqual([]);
-        expect(readPushMarker(USER_A)).toBeNull();
+        expect(readPushMarker(USER_A, SERVER)).toBeNull();
       } finally {
         process.off("unhandledRejection", onUnhandled);
       }
@@ -355,12 +356,12 @@ describe("disableDevicePush", () => {
 
         const work = disableDevicePush(apiClient, USER_A);
         await expect(settledOrPending(work)).resolves.toBe("pending");
-        expect(readPushMarker(USER_A)?.endpoint).toBe(OLD);
+        expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(OLD);
 
         held.resolve();
         await expect(work).resolves.toEqual({ status: "off", error: "" });
         expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-        expect(readPushMarker(USER_A)).toBeNull();
+        expect(readPushMarker(USER_A, SERVER)).toBeNull();
       },
     );
 
@@ -390,7 +391,7 @@ describe("disableDevicePush", () => {
       await expect(work).resolves.toEqual({ status: "off", error: "" });
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
       expect(remove).toHaveBeenCalledWith(USER_A, OLD);
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
 
     it.each<[string, () => void]>([
@@ -398,7 +399,7 @@ describe("disableDevicePush", () => {
         "another account signed in and marked its own subscription",
         () => {
           localStorage.setItem(USER_ID_KEY, USER_B);
-          writePushMarker(USER_B, OLD);
+          writePushMarker(USER_B, SERVER, OLD);
         },
       ],
       ["this account signed out", () => localStorage.removeItem(USER_ID_KEY)],
@@ -427,12 +428,14 @@ describe("disableDevicePush", () => {
       await flush();
 
       localStorage.setItem(USER_ID_KEY, USER_B);
-      writePushMarker(USER_B, "https://push.example/b");
+      writePushMarker(USER_B, SERVER, "https://push.example/b");
       lookup.answer();
       await work;
 
-      expect(readPushMarker(USER_B)?.endpoint).toBe("https://push.example/b");
-      expect(readPushMarker(USER_A)?.endpoint).toBe(OLD);
+      expect(readPushMarker(USER_B, SERVER)?.endpoint).toBe(
+        "https://push.example/b",
+      );
+      expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(OLD);
     });
   });
 
@@ -448,7 +451,7 @@ describe("disableDevicePush", () => {
         userVisibleOnly: true,
         applicationServerKey: Uint8Array.from(Buffer.from(KEY, "base64url")),
       });
-      writePushMarker(USER_A, rotated.endpoint);
+      writePushMarker(USER_A, SERVER, rotated.endpoint);
       lookup.answer();
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
@@ -456,7 +459,7 @@ describe("disableDevicePush", () => {
       expect(old.unsubscribe).not.toHaveBeenCalled();
       expect(remove).toHaveBeenCalledTimes(1);
       expect(remove).toHaveBeenCalledWith(USER_A, rotated.endpoint);
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
       expect(fake!.current()).toBeNull();
     });
 
@@ -466,7 +469,7 @@ describe("disableDevicePush", () => {
       const work = disableDevicePush(apiClient, USER_A);
       await flush();
 
-      writePushMarker(USER_A, "https://push.example/other-tab");
+      writePushMarker(USER_A, SERVER, "https://push.example/other-tab");
       lookup.answer();
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
@@ -476,7 +479,7 @@ describe("disableDevicePush", () => {
         USER_A,
         "https://push.example/other-tab",
       );
-      expect(readPushMarker(USER_A)).toBeNull();
+      expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
   });
 
@@ -490,12 +493,14 @@ describe("disableDevicePush", () => {
       expect(remove).toHaveBeenCalledWith(USER_A, OLD);
 
       localStorage.setItem(USER_ID_KEY, USER_B);
-      writePushMarker(USER_B, "https://push.example/b");
+      writePushMarker(USER_B, SERVER, "https://push.example/b");
       held.resolve();
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
-      expect(readPushMarker(USER_B)?.endpoint).toBe("https://push.example/b");
-      expect(readPushMarker(USER_A)?.endpoint).toBe(OLD);
+      expect(readPushMarker(USER_B, SERVER)?.endpoint).toBe(
+        "https://push.example/b",
+      );
+      expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(OLD);
     });
 
     it("keeps this account's new marker written while the server decides", async () => {
@@ -505,11 +510,11 @@ describe("disableDevicePush", () => {
       const work = disableDevicePush(apiClient, USER_A);
       await flush();
 
-      writePushMarker(USER_A, "https://push.example/other-tab");
+      writePushMarker(USER_A, SERVER, "https://push.example/other-tab");
       held.resolve();
 
       await expect(work).resolves.toEqual({ status: "off", error: "" });
-      expect(readPushMarker(USER_A)?.endpoint).toBe(
+      expect(readPushMarker(USER_A, SERVER)?.endpoint).toBe(
         "https://push.example/other-tab",
       );
     });

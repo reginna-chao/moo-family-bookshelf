@@ -24,7 +24,8 @@ import {
  * at once WITHOUT asking the server; otherwise the server key is read first —
  * null → not-configured (the section hides), a throw → load-failed — then a
  * denied permission → denied; `on` needs a device subscription, this user's
- * marker for that exact endpoint, and the server's current key. Anything else
+ * marker for this server naming that exact endpoint, and the server's current
+ * key. Anything else
  * is off.
  *
  * enable: the permission prompt is the click's first await. "default" (prompt
@@ -62,6 +63,7 @@ const apiClient = {
   // No apiHost is stored, so the session is on the default server (`sessionMatches`).
   getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
+const SERVER = apiClient.getEndpoint();
 const settlers: (() => void)[] = [];
 
 beforeEach(() => {
@@ -102,7 +104,7 @@ async function flushMicrotasks(): Promise<void> {
  *  it, else `afterEach` does (an enable in the next case would otherwise wait for it). */
 async function disabledWithServerPending() {
   fake = installFakePush({ subscription: makeSubscription(OLD, KEY_A) });
-  writePushMarker(USER, OLD);
+  writePushMarker(USER, SERVER, OLD);
   let answer!: () => void;
   remove.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
   settlers.push(() => answer());
@@ -110,7 +112,7 @@ async function disabledWithServerPending() {
 
   act(() => hook.result.current.disable());
   await waitFor(() => expect(hook.result.current.status).toBe("off"));
-  expect(readPushMarker(USER)).toBeNull();
+  expect(readPushMarker(USER, SERVER)).toBeNull();
   return { ...hook, answer: () => answer() };
 }
 
@@ -163,14 +165,14 @@ describe("useBorrowNotifications", () => {
     it("is denied when the permission was refused", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ permission: "denied", subscription: sub });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
 
       await renderSettled("denied");
     });
 
     it("is on with this user's marker for the device subscription made with the server key", async () => {
       fake = installFakePush({ subscription: makeSubscription(OLD, KEY_A) });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
 
       await renderSettled("on");
     });
@@ -190,7 +192,15 @@ describe("useBorrowNotifications", () => {
       ],
     ])("is off with %s", async (_l, sub, marked) => {
       fake = installFakePush({ subscription: sub });
-      if (marked) writePushMarker(USER, marked);
+      if (marked) writePushMarker(USER, SERVER, marked);
+
+      await renderSettled("off");
+    });
+
+    it("is off when the marker names another server (control: on above)", async () => {
+      fake = installFakePush({ subscription: makeSubscription(OLD, KEY_A) });
+      const serverB = new ApiClient("https://api-b.example.com").getEndpoint();
+      writePushMarker(USER, serverB, OLD);
 
       await renderSettled("off");
     });
@@ -198,7 +208,7 @@ describe("useBorrowNotifications", () => {
     it("is off when reading the device subscription fails", async () => {
       fake = installFakePush();
       fake.pushManager.getSubscription.mockRejectedValue(new Error("boom"));
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
 
       await renderSettled("off");
     });
@@ -209,7 +219,7 @@ describe("useBorrowNotifications", () => {
       fake = installFakePush();
       let markerAtRegister: unknown = "unread";
       register.mockImplementation(async () => {
-        markerAtRegister = readPushMarker(USER)?.endpoint;
+        markerAtRegister = readPushMarker(USER, SERVER)?.endpoint;
       });
       const { result } = await renderSettled("off");
 
@@ -223,7 +233,7 @@ describe("useBorrowNotifications", () => {
         keys: { p256dh: "p256dh-key", auth: "auth-key" },
       });
       expect(markerAtRegister).toBe(sub.endpoint);
-      expect(readPushMarker(USER)?.endpoint).toBe(sub.endpoint);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(sub.endpoint);
       expect(result.current.error).toBe("");
     });
 
@@ -261,7 +271,7 @@ describe("useBorrowNotifications", () => {
 
       expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
       expect(register).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
       expect(consoleError).not.toHaveBeenCalled();
     });
 
@@ -274,7 +284,7 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.status).toBe("off"));
       expect(result.current.error).toBe("");
       expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it("is denied when the prompt is refused", async () => {
@@ -297,7 +307,7 @@ describe("useBorrowNotifications", () => {
       async (_l, subKey, marked) => {
         const existing = makeSubscription(OLD, subKey);
         fake = installFakePush({ subscription: existing });
-        if (marked) writePushMarker(USER, marked);
+        if (marked) writePushMarker(USER, SERVER, marked);
         const { result } = await renderSettled("off");
 
         act(() => result.current.enable());
@@ -316,7 +326,7 @@ describe("useBorrowNotifications", () => {
     it("keeps this user's own subscription made with the server key", async () => {
       const existing = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: existing });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
       const { result } = await renderSettled("on");
 
       act(() => result.current.enable());
@@ -336,7 +346,7 @@ describe("useBorrowNotifications", () => {
       expect(result.current.status).toBe("off");
       expect(fake.created[0].unsubscribe).toHaveBeenCalledTimes(1);
       expect(fake.current()).toBeNull();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it.each([
@@ -355,7 +365,7 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.error).toBe(expected));
       expect(result.current.error).not.toBe(ENABLE_FAILED);
       expect(result.current.status).toBe("off");
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it("shows ENABLE_FAILED when subscribing throws, and registers nothing", async () => {
@@ -368,7 +378,7 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.error).toBe(ENABLE_FAILED));
       expect(result.current.status).toBe("off");
       expect(register).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it("shows ENABLE_FAILED when the subscription has no keys", async () => {
@@ -384,7 +394,7 @@ describe("useBorrowNotifications", () => {
 
       await waitFor(() => expect(result.current.error).toBe(ENABLE_FAILED));
       expect(register).not.toHaveBeenCalled();
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it("clears the previous error when the next attempt starts", async () => {
@@ -438,7 +448,7 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.status).toBe("on"));
       expect(sub.unsubscribe).not.toHaveBeenCalled();
       expect(fake.current()).toBe(sub);
-      expect(readPushMarker(USER)?.endpoint).toBe(sub.endpoint);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(sub.endpoint);
       resync.unmount();
     });
   });
@@ -447,7 +457,7 @@ describe("useBorrowNotifications", () => {
     it("tells the server, unsubscribes, drops the marker and turns off", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: sub });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
       const { result } = await renderSettled("on");
 
       act(() => result.current.disable());
@@ -456,14 +466,14 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.status).toBe("off"));
       expect(remove).toHaveBeenCalledWith(USER, OLD);
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
       expect(result.current.error).toBe("");
     });
 
     it("still turns off, silently, when the server refuses", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: sub });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
       remove.mockRejectedValue(new ApiError("INTERNAL_ERROR", "boom"));
       const { result } = await renderSettled("on");
 
@@ -472,13 +482,13 @@ describe("useBorrowNotifications", () => {
       await waitFor(() => expect(result.current.status).toBe("off"));
       expect(result.current.error).toBe("");
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(readPushMarker(USER)).toBeNull();
+      expect(readPushMarker(USER, SERVER)).toBeNull();
     });
 
     it("turns off once the device unsubscribed, while the server call is still pending; a later refusal changes nothing", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: sub });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
       let refuse!: (e: Error) => void;
       remove.mockReturnValueOnce(
         new Promise((_r, reject) => (refuse = reject)),
@@ -495,13 +505,13 @@ describe("useBorrowNotifications", () => {
         expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
         expect(remove).toHaveBeenCalledWith(USER, OLD);
         expect(result.current.error).toBe("");
-        expect(readPushMarker(USER)).toBeNull();
+        expect(readPushMarker(USER, SERVER)).toBeNull();
 
         await act(async () => refuse(new ApiError("INTERNAL_ERROR", "boom")));
         await act(() => new Promise((r) => setTimeout(r, 0)));
         expect(result.current.status).toBe("off");
         expect(result.current.error).toBe("");
-        expect(readPushMarker(USER)).toBeNull();
+        expect(readPushMarker(USER, SERVER)).toBeNull();
         expect(unhandled).toEqual([]);
       } finally {
         process.off("unhandledRejection", onUnhandled);
@@ -520,7 +530,9 @@ describe("useBorrowNotifications", () => {
 
       await waitFor(() => expect(result.current.status).toBe("on"));
       expect(register).toHaveBeenCalledTimes(1);
-      expect(readPushMarker(USER)?.endpoint).toBe(fake!.current()!.endpoint);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(
+        fake!.current()!.endpoint,
+      );
     });
 
     it("leaves the switch usable when the server never answers the disable: an enable goes ahead after 10 s", async () => {
@@ -538,13 +550,15 @@ describe("useBorrowNotifications", () => {
 
       expect(result.current.status).toBe("on");
       expect(register).toHaveBeenCalledTimes(1);
-      expect(readPushMarker(USER)?.endpoint).toBe(fake!.current()!.endpoint);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(
+        fake!.current()!.endpoint,
+      );
     });
 
     it("stays on with DISABLE_FAILED when both the server and the browser refuse", async () => {
       const sub = makeSubscription(OLD, KEY_A);
       fake = installFakePush({ subscription: sub });
-      writePushMarker(USER, OLD);
+      writePushMarker(USER, SERVER, OLD);
       sub.unsubscribe.mockResolvedValue(false);
       remove.mockRejectedValue(new ApiError("INTERNAL_ERROR", "boom"));
       const { result } = await renderSettled("on");
@@ -553,7 +567,7 @@ describe("useBorrowNotifications", () => {
 
       await waitFor(() => expect(result.current.error).toBe(DISABLE_FAILED));
       expect(result.current.status).toBe("on");
-      expect(readPushMarker(USER)?.endpoint).toBe(OLD);
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(OLD);
     });
 
     it("removes the device subscription's endpoint when there is no marker", async () => {

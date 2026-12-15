@@ -31,8 +31,8 @@ export interface UseBorrowNotificationsResult {
 /**
  * The 借閱通知 switch of this device. The server's key is read on mount, so a
  * click's first await is the permission prompt (Safari wants it inside the
- * gesture). `on` needs this user's marker for the device's current
- * subscription, made with the server's current key.
+ * gesture). `on` needs this user's marker for `apiClient`'s server naming the
+ * device's current subscription, made with the server's current key.
  */
 export function useBorrowNotifications(
   apiClient: ApiClient,
@@ -100,13 +100,18 @@ async function readStatus(
     return { status: "load-failed", key: null };
   }
   if (Notification.permission === "denied") return { status: "denied", key };
-  return { status: (await isDeviceOn(userId, key)) ? "on" : "off", key };
+  const on = await isDeviceOn(userId, apiClient.getEndpoint(), key);
+  return { status: on ? "on" : "off", key };
 }
 
-async function isDeviceOn(userId: string, key: string): Promise<boolean> {
+async function isDeviceOn(
+  userId: string,
+  server: string,
+  key: string,
+): Promise<boolean> {
   try {
     const sub = await getDeviceSubscription();
-    const marker = readPushMarker(userId);
+    const marker = readPushMarker(userId, server);
     if (!sub || !marker) return false;
     return marker.endpoint === sub.endpoint && subscriptionUsesKey(sub, key);
   } catch {

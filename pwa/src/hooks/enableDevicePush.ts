@@ -10,8 +10,10 @@ import {
 import { waitForPushRemoval } from "@/utils/pendingPushRemoval";
 import {
   clearPushMarker,
+  isStoredPushMarker,
   readPushMarker,
   writePushMarker,
+  type PushMarker,
 } from "@/utils/pushMarker";
 import { buildRetryMessage } from "@/utils/retryMessage";
 import { sessionMatches } from "./pushSession";
@@ -27,9 +29,11 @@ const LEFT_SESSION: DevicePushOutcome = { status: "off", error: "" };
 const PENDING_REMOVAL_WAIT_MS = 10_000;
 
 /**
- * Ask, drop any subscription this user did not make, subscribe, mark, then register. After the
- * prompt it first waits (at most `PENDING_REMOVAL_WAIT_MS`) for this user's server removal still
- * running from a recent disable, so that removal cannot land after the registration and drop it;
+ * Ask, drop any subscription this user did not make on `apiClient`'s server, subscribe, mark (the
+ * marker names that server), then register; a failed registration undoes only its own marker and
+ * subscription (`registerSubscription`). After the prompt it first waits (at most
+ * `PENDING_REMOVAL_WAIT_MS`) for this user's server removal still running from a recent disable,
+ * so that removal cannot land after the registration and drop it;
  * another account's removal is never waited for. The session is re-checked (`sessionMatches`: same
  * userId AND the stored session's server is `apiClient`'s) after the prompt, after that wait and
  * after subscribing. A logout, another account, or the same account signed in on another server
@@ -51,7 +55,7 @@ export async function enableDevicePush(
   if (!sessionMatches(userId, apiClient)) return LEFT_SESSION;
   let sub: PushSubscription;
   try {
-    await dropForeignSubscription(userId, key);
+    await dropForeignSubscription(userId, apiClient.getEndpoint(), key);
     sub = await subscribeDevice(key);
   } catch {
     return { status: "off", error: ENABLE_FAILED };
@@ -63,38 +67,60 @@ export async function enableDevicePush(
   return registerSubscription(apiClient, userId, sub);
 }
 
-/** Mark `sub` as this user's, then register it; a failure unsubscribes and drops the marker. */
+/** Mark `sub` as this user's on `apiClient`'s server, then register it; a failure undoes only this
+ *  call's own marker and subscription (`undoOwnEnable`). */
 async function registerSubscription(
   apiClient: ApiClient,
   userId: string,
   sub: PushSubscription,
 ): Promise<DevicePushOutcome> {
+  let written: PushMarker | null = null;
   try {
     const wire = toWireSubscription(sub);
     if (!wire) throw new Error("subscription has no endpoint or keys");
     // Marked before the PUT, so a resync running meanwhile cannot take it for a foreign one.
-    writePushMarker(userId, wire.endpoint);
+    written = writePushMarker(userId, apiClient.getEndpoint(), wire.endpoint);
     await apiClient.push.register(userId, wire);
     return { status: "on", error: "" };
   } catch (err) {
-    await sub.unsubscribe().catch(() => false);
-    clearPushMarker(userId);
+    await undoOwnEnable(apiClient, userId, sub, written);
     return { status: "off", error: enableErrorText(err) };
   }
 }
 
-/** A subscription left by another account, or made with an old server key, must not be reused. */
+/** Chrome's `unsubscribe()` cancels the registration's CURRENT subscription, so it runs only while
+ *  this call's marker still stands (or none was written); the check and the clear are synchronous. */
+async function undoOwnEnable(
+  apiClient: ApiClient,
+  userId: string,
+  sub: PushSubscription,
+  written: PushMarker | null,
+): Promise<void> {
+  if (written) {
+    const ours =
+      sessionMatches(userId, apiClient) && isStoredPushMarker(userId, written);
+    if (!ours) return;
+    clearPushMarker(userId);
+  }
+  await sub.unsubscribe().catch(() => false);
+}
+
+/** A subscription left by another account, by this account on another server, or made with an old
+ *  server key, must not be reused. */
 async function dropForeignSubscription(
   userId: string,
+  server: string,
   key: string,
 ): Promise<void> {
   const existing = await getDeviceSubscription();
   if (!existing) return;
-  const marker = readPushMarker(userId);
+  const marker = readPushMarker(userId, server);
   const ours =
     marker?.endpoint === existing.endpoint &&
     subscriptionUsesKey(existing, key);
-  if (!ours) await existing.unsubscribe();
+  if (ours) return;
+  // `false` means it was already deactivated (Push API spec); a rejection still propagates.
+  await existing.unsubscribe();
 }
 
 function enableErrorText(err: unknown): string {
