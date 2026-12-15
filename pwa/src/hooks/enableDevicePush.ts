@@ -16,7 +16,7 @@ import {
   type PushMarker,
 } from "@/utils/pushMarker";
 import { buildRetryMessage } from "@/utils/retryMessage";
-import { sessionMatches } from "./pushSession";
+import { sessionMatches, storedPushSession } from "./pushSession";
 import type { BorrowNotificationStatus } from "./useBorrowNotifications";
 
 export interface DevicePushOutcome {
@@ -37,9 +37,12 @@ const PENDING_REMOVAL_WAIT_MS = 10_000;
  * another account's removal is never waited for. The session is re-checked (`sessionMatches`: same
  * userId AND the stored session's server is `apiClient`'s) after the prompt, after that wait and
  * after subscribing. A logout, another account, or the same account signed in on another server
- * meanwhile ends it as `off`, with any new subscription cancelled and no marker or registration left
- * — so a tab still bound to the old server never keeps or registers a subscription made with that
- * server's key. It is also re-checked after the subscription lookup, before anything is dropped.
+ * meanwhile ends it as `off`, with no marker or registration left and the new subscription
+ * cancelled — unless the session stored now has its own marker naming it (servers sharing a key
+ * get the same subscription back from `subscribe()`), so a tab still bound to the old server never
+ * keeps or registers a subscription made with that server's key and never cancels the new
+ * session's. It is also re-checked after the subscription lookup, before anything is dropped, and
+ * after dropping one, before subscribing.
  */
 export async function enableDevicePush(
   apiClient: ApiClient,
@@ -63,10 +66,22 @@ export async function enableDevicePush(
     return { status: "off", error: ENABLE_FAILED };
   }
   if (!sessionMatches(userId, apiClient)) {
-    await sub.unsubscribe().catch(() => false);
+    // Sharing the key, `subscribe()` may have handed back the new session's own subscription.
+    if (!claimedByStoredSession(sub)) {
+      await sub.unsubscribe().catch(() => false);
+    }
     return LEFT_SESSION;
   }
   return registerSubscription(apiClient, userId, sub);
+}
+
+/** The session stored now (`storedPushSession`) has a marker for its own server naming `sub`. */
+function claimedByStoredSession(sub: PushSubscription): boolean {
+  const session = storedPushSession();
+  if (!session) return false;
+  return (
+    readPushMarker(session.userId, session.server)?.endpoint === sub.endpoint
+  );
 }
 
 /** Mark `sub` as this user's on `apiClient`'s server, then register it; a failure undoes only this
@@ -108,7 +123,8 @@ async function undoOwnEnable(
 }
 
 /** A subscription left by another account, by this account on another server, or made with an old
- *  server key, must not be reused. False, with nothing dropped, when the session left meanwhile. */
+ *  server key, must not be reused. False when the session left before (nothing dropped) or while
+ *  dropping it. */
 async function dropForeignSubscription(
   apiClient: ApiClient,
   userId: string,
@@ -125,7 +141,8 @@ async function dropForeignSubscription(
   if (ours) return true;
   // `false` means it was already deactivated (Push API spec); a rejection still propagates.
   await existing.unsubscribe();
-  return true;
+  // A session that moved meanwhile must not subscribe: it could be handed that session's one.
+  return sessionMatches(userId, apiClient);
 }
 
 function enableErrorText(err: unknown): string {

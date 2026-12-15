@@ -15,6 +15,11 @@ export function trackPushRemoval(
   pending.set(userId, settled);
 }
 
+/** True while a removal for `userId` is pending. */
+export function hasPushRemoval(userId: string): boolean {
+  return pending.has(userId);
+}
+
 /** Wait for `userId`'s pending removal, if any, but never longer than `maxMs`. Never rejects. */
 export async function waitForPushRemoval(
   userId: string,

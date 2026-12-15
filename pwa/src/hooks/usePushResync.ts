@@ -5,12 +5,16 @@ import {
   getPushSupport,
   subscriptionUsesKey,
   toWireSubscription,
+  type WirePushSubscription,
 } from "@/utils/devicePush";
+import { trackPushRegistration } from "@/utils/pendingPushRegistration";
+import { hasPushRemoval } from "@/utils/pendingPushRemoval";
 import {
   clearPushMarker,
   isStoredPushMarker,
   readPushMarker,
   writePushMarker,
+  type PushMarker,
 } from "@/utils/pushMarker";
 import { sessionMatches } from "./pushSession";
 
@@ -29,9 +33,12 @@ const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
  * read → nothing; a marked one made with another server key →
  * unsubscribe and drop the marker; otherwise, while the session still matches
  * after reading the server's key, register again when the endpoint changed or
- * the mark is a week old, then refresh the mark only while the session still
- * matches and the stored mark is still the one read before (a disable or an
- * enable meanwhile owns it).
+ * the mark is a week old — unless a disable's server removal for this user is
+ * pending (`hasPushRemoval`), then nothing — and refresh the mark only while
+ * the session still matches and the stored mark is still the one read before
+ * (a disable or an enable meanwhile owns it). That registration, mark refresh
+ * included, is tracked (`trackPushRegistration`) until it settles, so a
+ * disable sends its server removal only after it.
  */
 export function usePushResync(
   apiClient: ApiClient,
@@ -89,13 +96,36 @@ async function resyncPush(
     if (sub.endpoint === marker.endpoint && fresh) return;
     const wire = toWireSubscription(sub);
     if (!wire) return;
-    await apiClient.push.register(userId, wire);
-    // A login on another server meanwhile may have written its own marker: never overwrite it.
-    if (isCancelled() || !sessionMatches(userId, apiClient)) return;
-    // A disable (marker cleared) or a new enable (marker rewritten) during the PUT owns it now.
-    if (!isStoredPushMarker(userId, marker)) return;
-    writePushMarker(userId, server, wire.endpoint);
+    // A disable's removal is pending: it must be the last server change, so neither PUT nor mark.
+    if (hasPushRemoval(userId)) return;
+    const registered = registerAndMark(
+      apiClient,
+      userId,
+      marker,
+      wire,
+      isCancelled,
+    );
+    // A disable meanwhile sends its server removal only once this (marker write included) settles.
+    trackPushRegistration(userId, registered);
+    await registered;
   } catch {
     // Offline, refused or rate-limited: the next session start tries again.
   }
+}
+
+/** Register `wire` again, then refresh the mark under the rules of `usePushResync`; rejects when
+ *  the registration fails. */
+async function registerAndMark(
+  apiClient: ApiClient,
+  userId: string,
+  marker: PushMarker,
+  wire: WirePushSubscription,
+  isCancelled: () => boolean,
+): Promise<void> {
+  await apiClient.push.register(userId, wire);
+  // A login on another server meanwhile may have written its own marker: never overwrite it.
+  if (isCancelled() || !sessionMatches(userId, apiClient)) return;
+  // A disable (marker cleared) or a new enable (marker rewritten) during the PUT owns it now.
+  if (!isStoredPushMarker(userId, marker)) return;
+  writePushMarker(userId, apiClient.getEndpoint(), wire.endpoint);
 }

@@ -29,12 +29,13 @@ import {
  *
  * Acts only on what it saw: it unsubscribes the subscription the lookup returned, never the
  * device's current one, and clears the marker only while the session is still this user's and the
- * marker still names the endpoint it read right after the lookup. A click whose SESSION changed
- * during the lookup (another tab signed out or switched accounts) ends off and touches nothing — no
- * unsubscribe, no server call, no storage write. A same-account marker rewritten during the lookup
- * (a resync or another tab rotated the address) is honoured instead: that endpoint is the one
- * removed, and the switch still goes off. A marker rewritten after that read (an enable while the
- * server decides) survives, and a logout + another account's enable landing while the server call
+ * marker still names the endpoint it read right after the lookup (or the looked-up one). A click
+ * whose SESSION changed during the lookup (another tab signed out or switched accounts) ends off and
+ * touches nothing — no unsubscribe, no server call, no storage write. A same-account marker
+ * rewritten during the lookup (a resync or another tab rotated the address) does not change what is
+ * removed: the subscription the lookup returned is the only one that can still deliver, so its
+ * endpoint is sent, that marker cleared, and the switch still goes off. A marker rewritten after
+ * that read (an enable while the server decides) survives, and a logout + another account's enable landing while the server call
  * is in flight is never undone. The same account signed in on another server is covered in
  * disableDevicePush.otherServer.test.ts.
  *
@@ -463,7 +464,7 @@ describe("disableDevicePush", () => {
       expect(fake!.current()).toBeNull();
     });
 
-    it("removes the address the rewritten marker names and unsubscribes the subscription the lookup returned", async () => {
+    it("removes the looked-up subscription's address, not the rewritten marker's, unsubscribes it once and clears that marker", async () => {
       const sub = installMarkedDevice();
       const lookup = holdLookup(fake!);
       const work = disableDevicePush(apiClient, USER_A);
@@ -475,10 +476,7 @@ describe("disableDevicePush", () => {
       await expect(work).resolves.toEqual({ status: "off", error: "" });
       expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
       expect(remove).toHaveBeenCalledTimes(1);
-      expect(remove).toHaveBeenCalledWith(
-        USER_A,
-        "https://push.example/other-tab",
-      );
+      expect(remove).toHaveBeenCalledWith(USER_A, OLD);
       expect(readPushMarker(USER_A, SERVER)).toBeNull();
     });
   });

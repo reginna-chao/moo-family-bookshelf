@@ -24,9 +24,8 @@ import {
  * so the negative rows cannot pass just because a stored host is never matched.
  *
  * With the session on this server, a marker that names another server is not this server's: the
- * disable sends the device subscription's own endpoint instead of the one that marker names, and
- * leaves that marker in storage (a control row with this server's marker sends its endpoint and
- * clears it).
+ * disable sends the device subscription's own endpoint and leaves that marker in storage (a control
+ * row with this server's marker also sends the device's endpoint, and clears that marker).
  *
  * The userId-only rows (logout, another account) live in disableDevicePush.test.ts.
  */
@@ -194,9 +193,9 @@ describe("disableDevicePush with only another server's marker stored", () => {
       true,
     ],
     [
-      "control: this server's marker: its endpoint is sent, the marker cleared",
+      "control: this server's marker: the device's endpoint is still sent, the marker cleared",
       SERVER_A,
-      ON_B,
+      ON_A,
       false,
     ],
   ])("%s", async (_l, markerServer, sent, kept) => {

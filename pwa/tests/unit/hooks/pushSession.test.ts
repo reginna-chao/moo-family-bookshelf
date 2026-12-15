@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ApiClient } from "@/api/client";
 import { namespacedKey, USER_ID_KEY } from "@/hooks/authStorage";
-import { sessionMatches } from "@/hooks/pushSession";
+import { sessionMatches, storedPushSession } from "@/hooks/pushSession";
 
 /**
  * sessionMatches (PWA): whether the stored session is still `userId`'s on the server `apiClient`
@@ -14,6 +14,12 @@ import { sessionMatches } from "@/hooks/pushSession";
  * same server. The same email signed in on another server has the SAME userId, so a stale tab still
  * bound to the old server must read false. A stored host the client refuses, a storage read that
  * throws, or a client whose endpoint cannot be read is false, never a throw.
+ *
+ * storedPushSession: the stored session itself — the stored userId and the server its stored host
+ * resolves to (no host ⇒ the default server) — which enable reads to tell whether the session now
+ * stored has marked a subscription. Null with no userId, a host the client refuses, or a storage
+ * read that throws. Its server is the one `sessionMatches` compares, so a client on that server
+ * matches and a client on any other does not.
  */
 
 const USER = "a".repeat(64);
@@ -141,4 +147,89 @@ describe("sessionMatches", () => {
 
     expect(sessionMatches(USER, noEndpoint)).toBe(false);
   });
+});
+
+describe("storedPushSession", () => {
+  it.each<[string, string | undefined, string]>([
+    [
+      "no host stored: the default server",
+      undefined,
+      new ApiClient().getEndpoint(),
+    ],
+    [
+      "an empty stored host: the default server",
+      "",
+      new ApiClient().getEndpoint(),
+    ],
+    ["a stored host", HOST_A, new ApiClient(HOST_A).getEndpoint()],
+    [
+      "a stored host spelled differently: its canonical endpoint",
+      "https://API-A.Example.com:443/",
+      new ApiClient(HOST_A).getEndpoint(),
+    ],
+  ])("names the stored userId and %s", (_label, stored, server) => {
+    storeSession(USER, stored);
+
+    expect(storedPushSession()).toEqual({ userId: USER, server });
+  });
+
+  it("reads the host stored under the signed-in account, not another's", () => {
+    storeSession(OTHER);
+    localStorage.setItem(HOST_KEY, HOST_B);
+
+    expect(storedPushSession()).toEqual({
+      userId: OTHER,
+      server: new ApiClient().getEndpoint(),
+    });
+  });
+
+  it.each<[string, () => void]>([
+    ["no account is signed in", () => {}],
+    ["an empty userId is stored", () => localStorage.setItem(USER_ID_KEY, "")],
+    [
+      "the stored host is one the client refuses",
+      () => storeSession(USER, "http://api-a.example.com"),
+    ],
+    [
+      "the stored host carries credentials",
+      () => storeSession(USER, "https://api-a.example.com@evil.example"),
+    ],
+  ])("is null when %s", (_label, arrange) => {
+    arrange();
+
+    expect(storedPushSession()).toBeNull();
+  });
+
+  it("is null, without throwing, when reading storage throws", () => {
+    storeSession(USER, HOST_A);
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+
+    expect(() => storedPushSession()).not.toThrow();
+    expect(storedPushSession()).toBeNull();
+  });
+
+  it.each<[string, string | undefined]>([
+    ["no host", undefined],
+    ["host A", HOST_A],
+    ["host B", HOST_B],
+    ["a refused host", "http://api-a.example.com"],
+  ])(
+    "with %s stored, sessionMatches holds exactly for a client on its server",
+    (_label, stored) => {
+      storeSession(USER, stored);
+      const session = storedPushSession();
+
+      for (const client of [
+        new ApiClient(),
+        new ApiClient(HOST_A),
+        new ApiClient(HOST_B),
+      ]) {
+        expect(sessionMatches(USER, client)).toBe(
+          session?.server === client.getEndpoint(),
+        );
+      }
+    },
+  );
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  hasPushRemoval,
   trackPushRemoval,
   waitForPushRemoval,
 } from "@/utils/pendingPushRemoval";
@@ -13,6 +14,10 @@ import {
  * settles — resolved or rejected, it never rejects itself — or `maxMs` passes, whichever comes
  * first, and leaves no timer behind either way. A later `trackPushRemoval` for the same account
  * replaces the entry: the older removal settling must not drop the newer one.
+ *
+ * `hasPushRemoval(userId)` (a resync skips its registration while it is true) reads true from the
+ * track until that account's latest removal settles, resolved or rejected, and never for another
+ * account.
  *
  * Every case runs on fake timers, and every removal a case holds is settled in `afterEach`, so the
  * module-level record is empty again before the next case (the module has no reset export).
@@ -129,6 +134,49 @@ describe("waitForPushRemoval", () => {
 
     expect(wait.done).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("hasPushRemoval", () => {
+  it("is false when nothing was tracked", () => {
+    expect(hasPushRemoval(USER_A)).toBe(false);
+  });
+
+  it("is true right after the track, for the tracked account only", () => {
+    trackPushRemoval(USER_A, heldRemoval().promise);
+
+    expect(hasPushRemoval(USER_A)).toBe(true);
+    expect(hasPushRemoval(USER_B)).toBe(false);
+  });
+
+  it.each<[string, (held: ReturnType<typeof heldRemoval>) => void]>([
+    ["resolves", (held) => held.resolve()],
+    ["rejects", (held) => held.reject(new Error("server down"))],
+  ])("is false once the tracked removal %s", async (_label, settle) => {
+    const held = heldRemoval();
+    trackPushRemoval(USER_A, held.promise);
+    await flushMicrotasks();
+    expect(hasPushRemoval(USER_A)).toBe(true);
+
+    settle(held);
+    await flushMicrotasks();
+
+    expect(hasPushRemoval(USER_A)).toBe(false);
+  });
+
+  it("stays true while a newer removal runs after the older one settled", async () => {
+    const first = heldRemoval();
+    const second = heldRemoval();
+    trackPushRemoval(USER_A, first.promise);
+    trackPushRemoval(USER_A, second.promise);
+
+    first.resolve();
+    await flushMicrotasks();
+    expect(hasPushRemoval(USER_A)).toBe(true);
+
+    second.resolve();
+    await flushMicrotasks();
+    expect(hasPushRemoval(USER_A)).toBe(false);
   });
 });
 
