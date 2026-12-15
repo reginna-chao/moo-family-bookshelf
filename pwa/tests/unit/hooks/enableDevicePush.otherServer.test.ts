@@ -32,11 +32,18 @@ import {
  * subscribing, and the new marker names this server; a control row with this server's marker keeps
  * the subscription.
  *
+ * The session is checked once more right after the device's subscription lookup returns, before
+ * anything is dropped: a tab whose lookup was still pending when the account moved to server B, or
+ * when another account signed in, must not cancel the subscription that login now holds. Those
+ * rows end off with that subscription and its marker untouched, nothing subscribed, marked or
+ * registered; the control row (session unchanged) drops the foreign subscription and turns on.
+ *
  * The userId-only rows (logout, another account, unreadable storage) live in
  * enableDevicePush.test.ts; the pending-removal wait itself in enableDevicePush.pendingRemoval.test.ts.
  */
 
 const USER = "a".repeat(64);
+const OTHER = "b".repeat(64);
 const KEY_A = makeVapidKey(1);
 const KEY_B = makeVapidKey(2);
 const HOST_B = "https://api-b.example.com";
@@ -194,6 +201,65 @@ describe("enableDevicePush on a server the session no longer uses", () => {
     expect(fresh.unsubscribe).toHaveBeenCalledTimes(1);
     expect(storedMarker()).toBeNull();
     expectNothingRegistered();
+  });
+});
+
+describe("enableDevicePush when the session changes during the subscription lookup", () => {
+  /** The device holds server B's marked subscription, and the lookup of it is pending. */
+  async function lookupPending() {
+    const subB = makeSubscription(ON_B, KEY_B);
+    fake = installFakePush({ subscription: subB });
+    writePushMarker(USER, SERVER_B, ON_B);
+    const marker = storedMarker();
+    let deliver!: (s: FakeSubscription) => void;
+    fake.pushManager.getSubscription.mockReturnValueOnce(
+      new Promise((r) => (deliver = r)),
+    );
+    const work = enableDevicePush(onServerA, USER, KEY_A);
+    await vi.waitFor(() =>
+      expect(fake!.pushManager.getSubscription).toHaveBeenCalledTimes(1),
+    );
+    return { subB, marker, work, deliver: () => deliver(subB) };
+  }
+
+  it.each<[string, () => void]>([
+    ["the account moves to server B", signInOnServerB],
+    [
+      "another account signs in",
+      () => localStorage.setItem(USER_ID_KEY, OTHER),
+    ],
+  ])(
+    "when %s, it ends off and leaves that subscription and its marker alone",
+    async (_l, change) => {
+      const { subB, marker, work, deliver } = await lookupPending();
+
+      change();
+      deliver();
+
+      await expect(work).resolves.toEqual({ status: "off", error: "" });
+      expect(subB.unsubscribe).not.toHaveBeenCalled();
+      expect(fake!.current()).toBe(subB);
+      expect(fake!.pushManager.subscribe).not.toHaveBeenCalled();
+      expect(storedMarker()).toBe(marker);
+      expect(localStorage.getItem(namespacedKey(OTHER, "pushEndpoint"))).toBe(
+        null,
+      );
+      expectNothingRegistered();
+    },
+  );
+
+  it("control: with the session unchanged it drops the foreign subscription and turns on", async () => {
+    const { subB, work, deliver } = await lookupPending();
+
+    deliver();
+
+    await expect(work).resolves.toEqual({ status: "on", error: "" });
+    expect(subB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(fake!.pushManager.subscribe).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(readPushMarker(USER, SERVER_A)?.endpoint).toBe(
+      fake!.created[0].endpoint,
+    );
   });
 });
 

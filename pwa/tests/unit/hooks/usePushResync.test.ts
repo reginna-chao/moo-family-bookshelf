@@ -25,11 +25,13 @@ import {
  *  3. no device subscription → drop the marker;
  *  4. a subscription without this user's marker → unsubscribe it, never register
  *     (only the switch's `enable` may opt a user in; it may be another account's);
- *  5. marked: read the server key — null → stop; another key → unsubscribe and
- *     drop the marker; else register again when the endpoint changed or the mark
- *     is 7+ days old, and refresh the mark — only while the stored mark is still
- *     exactly the one read before the PUT: a disable that cleared it, or an enable
- *     that rewrote it (new endpoint, or the same endpoint at a new time), keeps it.
+ *  5. marked: read the server key — null → stop; a mark changed while the key is
+ *     read (a disable cleared it, or an enable rewrote it: new endpoint, or the
+ *     same endpoint at a new time) → nothing, neither register nor unsubscribe, the
+ *     mark left as that step wrote it; another key → unsubscribe and drop the
+ *     marker; else register again when the endpoint changed or the mark is 7+ days
+ *     old, and refresh the mark — only while the stored mark is still exactly the
+ *     one read before the PUT: a disable or an enable during the PUT keeps it.
  * Results landing after unmount are ignored (`cancelled`). Every marker here
  * names the client's server and the session is left alone; markers for another
  * server and session changes are in usePushResync.otherServer.test.ts.
@@ -291,8 +293,11 @@ describe("usePushResync", () => {
     });
 
     it.each([
-      ["an enable rewrites the marker meanwhile", true],
-      ["control: nothing else runs", false],
+      [
+        "an enable rewrites the marker meanwhile, so both subscriptions stay",
+        true,
+      ],
+      ["control: nothing else runs, so the judged one is dropped", false],
     ])("rule 5, another key: %s", async (_l, concurrentEnable) => {
       const judged = subscribed(KEY_B);
       writePushMarker(USER, SERVER, ENDPOINT, 1);
@@ -312,8 +317,10 @@ describe("usePushResync", () => {
       }
       answer({ vapidPublicKey: KEY_A });
 
-      await waitFor(() => expect(judged.unsubscribe).toHaveBeenCalledTimes(1));
       await settle();
+      expect(judged.unsubscribe).toHaveBeenCalledTimes(
+        concurrentEnable ? 0 : 1,
+      );
       expect(register).not.toHaveBeenCalled();
       if (replacement) {
         expect(replacement.unsubscribe).not.toHaveBeenCalled();
@@ -382,6 +389,85 @@ describe("usePushResync", () => {
         expect(stored.at).toBeLessThanOrEqual(Date.now());
       },
     );
+  });
+
+  describe("rule 5: a mark changed while the server key is read wins", () => {
+    /** A stale mark (at 1) on the device subscription's endpoint, with the key read pending. */
+    async function configPending() {
+      const sub = subscribed();
+      writePushMarker(USER, SERVER, ENDPOINT, 1);
+      let answer!: (v: unknown) => void;
+      getConfig.mockReturnValue(new Promise((r) => (answer = r)));
+      render();
+      await waitFor(() => expect(getConfig).toHaveBeenCalledTimes(1));
+      return { sub, answer };
+    }
+
+    const changes: [string, () => void][] = [
+      ["a disable clears it", () => clearPushMarker(USER)],
+      [
+        "an enable rewrites it for a new endpoint",
+        () => writePushMarker(USER, SERVER, "https://push.example/new", 5),
+      ],
+      [
+        "an enable rewrites it for the same endpoint at a new time",
+        () => writePushMarker(USER, SERVER, ENDPOINT, 5),
+      ],
+    ];
+    const rows = (
+      [
+        ["this key", KEY_A],
+        ["another key", KEY_B],
+      ] as const
+    ).flatMap(([keyLabel, key]) =>
+      changes.map(([label, change]): [string, string, string, () => void] => [
+        keyLabel,
+        label,
+        key,
+        change,
+      ]),
+    );
+
+    it.each(rows)(
+      "server answers %s after %s: nothing registered or unsubscribed, the mark stays as that left it",
+      async (_k, _l, key, change) => {
+        const { sub, answer } = await configPending();
+
+        change();
+        const stored = localStorage.getItem(MARKER_KEY);
+        answer({ vapidPublicKey: key });
+        await settle();
+
+        expect(register).not.toHaveBeenCalled();
+        expect(sub.unsubscribe).not.toHaveBeenCalled();
+        expect(fake!.current()).toBe(sub);
+        expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+      },
+    );
+
+    it("control, this key: an untouched stale mark is registered once and refreshed", async () => {
+      const { sub, answer } = await configPending();
+
+      const before = Date.now();
+      answer({ vapidPublicKey: KEY_A });
+      await settle();
+
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(sub.unsubscribe).not.toHaveBeenCalled();
+      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(ENDPOINT);
+      expect(readPushMarker(USER, SERVER)!.at).toBeGreaterThanOrEqual(before);
+    });
+
+    it("control, another key: an untouched mark loses its subscription and its marker", async () => {
+      const { sub, answer } = await configPending();
+
+      answer({ vapidPublicKey: KEY_B });
+      await settle();
+
+      expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(register).not.toHaveBeenCalled();
+      expect(localStorage.getItem(MARKER_KEY)).toBeNull();
+    });
   });
 
   describe("never throws when the browser refuses to unsubscribe", () => {

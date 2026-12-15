@@ -39,7 +39,7 @@ const PENDING_REMOVAL_WAIT_MS = 10_000;
  * after subscribing. A logout, another account, or the same account signed in on another server
  * meanwhile ends it as `off`, with any new subscription cancelled and no marker or registration left
  * — so a tab still bound to the old server never keeps or registers a subscription made with that
- * server's key.
+ * server's key. It is also re-checked after the subscription lookup, before anything is dropped.
  */
 export async function enableDevicePush(
   apiClient: ApiClient,
@@ -55,7 +55,9 @@ export async function enableDevicePush(
   if (!sessionMatches(userId, apiClient)) return LEFT_SESSION;
   let sub: PushSubscription;
   try {
-    await dropForeignSubscription(userId, apiClient.getEndpoint(), key);
+    if (!(await dropForeignSubscription(apiClient, userId, key))) {
+      return LEFT_SESSION;
+    }
     sub = await subscribeDevice(key);
   } catch {
     return { status: "off", error: ENABLE_FAILED };
@@ -106,21 +108,24 @@ async function undoOwnEnable(
 }
 
 /** A subscription left by another account, by this account on another server, or made with an old
- *  server key, must not be reused. */
+ *  server key, must not be reused. False, with nothing dropped, when the session left meanwhile. */
 async function dropForeignSubscription(
+  apiClient: ApiClient,
   userId: string,
-  server: string,
   key: string,
-): Promise<void> {
+): Promise<boolean> {
   const existing = await getDeviceSubscription();
-  if (!existing) return;
-  const marker = readPushMarker(userId, server);
+  // Another tab may have signed in elsewhere and subscribed meanwhile: never cancel that one.
+  if (!sessionMatches(userId, apiClient)) return false;
+  if (!existing) return true;
+  const marker = readPushMarker(userId, apiClient.getEndpoint());
   const ours =
     marker?.endpoint === existing.endpoint &&
     subscriptionUsesKey(existing, key);
-  if (ours) return;
+  if (ours) return true;
   // `false` means it was already deactivated (Push API spec); a rejection still propagates.
   await existing.unsubscribe();
+  return true;
 }
 
 function enableErrorText(err: unknown): string {

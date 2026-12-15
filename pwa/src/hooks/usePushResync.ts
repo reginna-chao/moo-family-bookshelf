@@ -25,7 +25,8 @@ const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
  * userId AND the stored session's server is `apiClient`'s) → nothing; no
  * subscription → drop the marker; a subscription without this user's marker
  * for `apiClient`'s server (none, an older-format one, another server's) →
- * unsubscribe (never register it); a marked one made with another server key →
+ * unsubscribe (never register it); a mark changed while the server's key is
+ * read → nothing; a marked one made with another server key →
  * unsubscribe and drop the marker; otherwise, while the session still matches
  * after reading the server's key, register again when the endpoint changed or
  * the mark is a week old, then refresh the mark only while the session still
@@ -74,6 +75,8 @@ async function resyncPush(
     }
     const config = await apiClient.push.getConfig(userId);
     if (isCancelled() || !config || !sessionMatches(userId, apiClient)) return;
+    // A disable or an enable during the GET owns the subscription now: never register or cancel it.
+    if (!isStoredPushMarker(userId, marker)) return;
     if (!subscriptionUsesKey(sub, config.vapidPublicKey)) {
       await sub.unsubscribe().catch(() => false);
       // An enable that ran meanwhile rewrote the marker for its new subscription: keep that one.
