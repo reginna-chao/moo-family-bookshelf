@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ApiClient } from "@/api/client";
+import { ApiClient } from "@/api/client";
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import { enableDevicePush } from "@/hooks/enableDevicePush";
 import { readPushMarker } from "@/utils/pushMarker";
@@ -21,7 +21,9 @@ import {
  * with nothing left for the old user: after the prompt, nothing further runs (no
  * subscribe, no foreign subscription dropped); after subscribing, the new
  * subscription is unsubscribed (a refused unsubscribe is swallowed). In both
- * cases no marker is written and the server is never asked to register.
+ * cases no marker is written and the server is never asked to register. The same
+ * account signed in on another server is covered in
+ * enableDevicePush.otherServer.test.ts.
  *
  * The full enable flow with an unchanged session (foreign-subscription drop,
  * marker-before-PUT, failure copy) is covered through the hook in
@@ -41,6 +43,8 @@ const register = vi.fn();
 const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
+  // No apiHost is stored, so the session is on the default server (`sessionMatches`).
+  getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
 
 beforeEach(() => {

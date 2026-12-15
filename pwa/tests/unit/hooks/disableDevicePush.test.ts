@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ApiClient } from "@/api/client";
+import { ApiClient } from "@/api/client";
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import { disableDevicePush } from "@/hooks/disableDevicePush";
 import { enableDevicePush } from "@/hooks/enableDevicePush";
@@ -22,7 +22,8 @@ import {
  * refusal is swallowed (no unhandled rejection). Only when the device could NOT unsubscribe
  * (`unsubscribe()` resolving `false` or throwing, or the device lookup throwing) does the server's
  * answer decide: off once it removed the subscription (or there was no endpoint to send), else the
- * switch stays `on` with DISABLE_FAILED and the marker kept, so the user can retry. Each "does not
+ * switch stays `on` with DISABLE_FAILED and the marker kept, so the user can retry (also when
+ * neither side answers within 10 s — disableDevicePush.timeout.test.ts). Each "does not
  * wait" case races the outcome against a 50 ms timer, so a regression shows as "still pending"
  * instead of a test timeout.
  *
@@ -34,7 +35,8 @@ import {
  * (a resync or another tab rotated the address) is honoured instead: that endpoint is the one
  * removed, and the switch still goes off. A marker rewritten after that read (an enable while the
  * server decides) survives, and a logout + another account's enable landing while the server call
- * is in flight is never undone.
+ * is in flight is never undone. The same account signed in on another server is covered in
+ * disableDevicePush.otherServer.test.ts.
  *
  * The server call this disable leaves running is tracked, so this same account's enable right after
  * waits for it before registering (`enableDevicePush.pendingRemoval.test.ts` covers that wait). Every
@@ -52,6 +54,8 @@ const register = vi.fn();
 const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
+  // No apiHost is stored, so the session is on the default server (`sessionMatches`).
+  getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
 const settlers: (() => void)[] = [];
 

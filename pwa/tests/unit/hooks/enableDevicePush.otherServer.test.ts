@@ -1,0 +1,184 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { ApiClient } from "@/api/client";
+import { namespacedKey, USER_ID_KEY } from "@/hooks/authStorage";
+import { disableDevicePush } from "@/hooks/disableDevicePush";
+import { enableDevicePush } from "@/hooks/enableDevicePush";
+import { readPushMarker, writePushMarker } from "@/utils/pushMarker";
+import {
+  installFakePush,
+  makeSubscription,
+  makeVapidKey,
+  type FakePush,
+  type FakeSubscription,
+} from "../../helpers/fakePush";
+
+/**
+ * enableDevicePush (PWA) in a tab still bound to one server while the same account is now signed
+ * in on another.
+ *
+ * The same email on server B has the stale tab's userId (and so the same push-marker key), so a
+ * userId check alone would let the tab on server A subscribe with A's key and register on A —
+ * dropping B's subscription on the way. The session's server is re-checked after the permission
+ * prompt, after the wait for a pending removal and after `subscribe`: a mismatch at any of them ends
+ * off with nothing subscribed, marked or registered, B's subscription and marker left alone, and a
+ * subscription made meanwhile released. Because the first check runs right after the prompt, a
+ * stale tab ends off at once, never waiting for a removal still running for that userId. The
+ * control row pins that a session stored WITH a host and
+ * a client on that host still turns on, so the negative rows cannot pass because a stored host is
+ * never matched.
+ *
+ * The userId-only rows (logout, another account, unreadable storage) live in
+ * enableDevicePush.test.ts; the pending-removal wait itself in enableDevicePush.pendingRemoval.test.ts.
+ */
+
+const USER = "a".repeat(64);
+const KEY_A = makeVapidKey(1);
+const KEY_B = makeVapidKey(2);
+const HOST_B = "https://api-b.example.com";
+const ON_A = "https://push.example/a";
+const ON_B = "https://push.example/b";
+const FRESH = "https://push.example/fresh";
+
+let fake: FakePush | null = null;
+const getConfig = vi.fn();
+const register = vi.fn();
+const remove = vi.fn();
+const settlers: (() => void)[] = [];
+
+/** A fake client talking to `host` (default server when omitted). */
+function clientOn(host?: string): ApiClient {
+  return {
+    push: { getConfig, register, remove },
+    getEndpoint: () => new ApiClient(host).getEndpoint(),
+  } as unknown as ApiClient;
+}
+
+const onServerA = clientOn();
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem(USER_ID_KEY, USER);
+  register.mockReset().mockResolvedValue(undefined);
+  remove.mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(async () => {
+  for (const settle of settlers.splice(0)) settle();
+  await flushMicrotasks();
+  fake?.uninstall();
+  fake = null;
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 100; i++) await Promise.resolve();
+}
+
+/** The same account signs in on server B (the stored host is all that changes). */
+function signInOnServerB(): void {
+  localStorage.setItem(namespacedKey(USER, "apiHost"), HOST_B);
+}
+
+function expectNothingRegistered(): void {
+  expect(register).not.toHaveBeenCalled();
+}
+
+describe("enableDevicePush on a server the session no longer uses", () => {
+  it("control: turns on when the client is on the stored session's host", async () => {
+    signInOnServerB();
+    fake = installFakePush();
+
+    await expect(
+      enableDevicePush(clientOn(HOST_B), USER, KEY_B),
+    ).resolves.toEqual({ status: "on", error: "" });
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(readPushMarker(USER)?.endpoint).toBe(fake.created[0].endpoint);
+  });
+
+  it("a stale tab on server A ends off after the prompt and leaves server B's subscription alone", async () => {
+    signInOnServerB();
+    const subB = makeSubscription(ON_B, KEY_B);
+    fake = installFakePush({ subscription: subB });
+    writePushMarker(USER, ON_B);
+
+    await expect(enableDevicePush(onServerA, USER, KEY_A)).resolves.toEqual({
+      status: "off",
+      error: "",
+    });
+
+    expect(fake.notification.requestPermission).toHaveBeenCalledTimes(1);
+    expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(subB.unsubscribe).not.toHaveBeenCalled();
+    expect(fake.current()).toBe(subB);
+    expect(readPushMarker(USER)?.endpoint).toBe(ON_B);
+    expectNothingRegistered();
+  });
+
+  it("a stale tab ends off at once, without waiting for a removal still running, once server B holds the session", async () => {
+    fake = installFakePush({ subscription: makeSubscription(ON_A, KEY_A) });
+    writePushMarker(USER, ON_A);
+    let answerRemoval!: () => void;
+    remove.mockReturnValueOnce(new Promise<void>((r) => (answerRemoval = r)));
+    settlers.push(() => answerRemoval());
+    await disableDevicePush(onServerA, USER);
+    signInOnServerB();
+
+    const state: { outcome?: unknown } = {};
+    void enableDevicePush(onServerA, USER, KEY_A).then((outcome) => {
+      state.outcome = outcome;
+    });
+    await flushMicrotasks();
+
+    expect(state.outcome).toEqual({ status: "off", error: "" });
+    expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
+    expectNothingRegistered();
+  });
+
+  it("ends off with nothing subscribed when the account moves to server B during the pending-removal wait", async () => {
+    const subA = makeSubscription(ON_A, KEY_A);
+    fake = installFakePush({ subscription: subA });
+    writePushMarker(USER, ON_A);
+    let answerRemoval!: () => void;
+    remove.mockReturnValueOnce(new Promise<void>((r) => (answerRemoval = r)));
+    settlers.push(() => answerRemoval());
+    await expect(disableDevicePush(onServerA, USER)).resolves.toEqual({
+      status: "off",
+      error: "",
+    });
+
+    const work = enableDevicePush(onServerA, USER, KEY_A);
+    await flushMicrotasks();
+    expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
+
+    signInOnServerB();
+    answerRemoval();
+
+    await expect(work).resolves.toEqual({ status: "off", error: "" });
+    expect(fake.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(fake.current()).toBeNull();
+    expect(readPushMarker(USER)).toBeNull();
+    expectNothingRegistered();
+  });
+
+  it("releases the new subscription and ends off when the account moves to server B while subscribing", async () => {
+    fake = installFakePush();
+    let deliver!: (s: FakeSubscription) => void;
+    fake.pushManager.subscribe.mockReturnValueOnce(
+      new Promise((r) => (deliver = r)),
+    );
+    const work = enableDevicePush(onServerA, USER, KEY_A);
+    await vi.waitFor(() =>
+      expect(fake!.pushManager.subscribe).toHaveBeenCalledTimes(1),
+    );
+    const fresh = makeSubscription(FRESH, KEY_A);
+
+    signInOnServerB();
+    deliver(fresh);
+
+    await expect(work).resolves.toEqual({ status: "off", error: "" });
+    expect(fresh.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(readPushMarker(USER)).toBeNull();
+    expectNothingRegistered();
+  });
+});

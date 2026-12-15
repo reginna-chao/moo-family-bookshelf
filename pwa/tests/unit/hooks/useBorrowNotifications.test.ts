@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { ApiError, type ApiClient } from "@/api/client";
+import { ApiClient, ApiError } from "@/api/client";
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import { useBorrowNotifications } from "@/hooks/useBorrowNotifications";
 import { usePushResync } from "@/hooks/usePushResync";
@@ -59,6 +59,8 @@ const register = vi.fn();
 const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
+  // No apiHost is stored, so the session is on the default server (`sessionMatches`).
+  getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
 const settlers: (() => void)[] = [];
 

@@ -14,7 +14,7 @@ import {
   writePushMarker,
 } from "@/utils/pushMarker";
 import { buildRetryMessage } from "@/utils/retryMessage";
-import { USER_ID_KEY } from "./authStorage";
+import { sessionMatches } from "./pushSession";
 import type { BorrowNotificationStatus } from "./useBorrowNotifications";
 
 export interface DevicePushOutcome {
@@ -26,23 +26,16 @@ const LEFT_SESSION: DevicePushOutcome = { status: "off", error: "" };
 /** Longest wait for a pending removal: the transport has no timeout, and the switch must not hang. */
 const PENDING_REMOVAL_WAIT_MS = 10_000;
 
-/** True while this device's stored session is still `userId`'s; logout clears it, and a read that
- *  throws is false. */
-export function sessionBelongsTo(userId: string): boolean {
-  try {
-    return localStorage.getItem(USER_ID_KEY) === userId;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Ask, drop any subscription this user did not make, subscribe, mark, then register. After the
  * prompt it first waits (at most `PENDING_REMOVAL_WAIT_MS`) for this user's server removal still
  * running from a recent disable, so that removal cannot land after the registration and drop it;
- * another account's removal is never waited for. The session is re-checked after the prompt, after
- * that wait and after subscribing: a logout meanwhile ends it as `off`, with any new subscription
- * cancelled and no marker or registration left for the old user.
+ * another account's removal is never waited for. The session is re-checked (`sessionMatches`: same
+ * userId AND the stored session's server is `apiClient`'s) after the prompt, after that wait and
+ * after subscribing. A logout, another account, or the same account signed in on another server
+ * meanwhile ends it as `off`, with any new subscription cancelled and no marker or registration left
+ * — so a tab still bound to the old server never keeps or registers a subscription made with that
+ * server's key.
  */
 export async function enableDevicePush(
   apiClient: ApiClient,
@@ -50,12 +43,12 @@ export async function enableDevicePush(
   key: string,
 ): Promise<DevicePushOutcome> {
   const permission = await Notification.requestPermission();
-  if (!sessionBelongsTo(userId)) return LEFT_SESSION;
+  if (!sessionMatches(userId, apiClient)) return LEFT_SESSION;
   if (permission === "denied") return { status: "denied", error: "" };
   if (permission !== "granted") return { status: "off", error: "" };
   // A removal still running from a recent disable could land after the PUT and drop it.
   await waitForPushRemoval(userId, PENDING_REMOVAL_WAIT_MS);
-  if (!sessionBelongsTo(userId)) return LEFT_SESSION;
+  if (!sessionMatches(userId, apiClient)) return LEFT_SESSION;
   let sub: PushSubscription;
   try {
     await dropForeignSubscription(userId, key);
@@ -63,7 +56,7 @@ export async function enableDevicePush(
   } catch {
     return { status: "off", error: ENABLE_FAILED };
   }
-  if (!sessionBelongsTo(userId)) {
+  if (!sessionMatches(userId, apiClient)) {
     await sub.unsubscribe().catch(() => false);
     return LEFT_SESSION;
   }

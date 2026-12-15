@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ApiClient } from "@/api/client";
+import { ApiClient } from "@/api/client";
 import { USER_ID_KEY } from "@/hooks/authStorage";
 import { disableDevicePush } from "@/hooks/disableDevicePush";
 import { enableDevicePush } from "@/hooks/enableDevicePush";
@@ -14,8 +14,8 @@ import {
 /**
  * enableDevicePush (PWA) right after a disable whose server removal is still running.
  *
- * `disableDevicePush` turns the switch off as soon as the device has unsubscribed and lets the
- * server call (`push.remove`) finish in the background. An enable that registered meanwhile could
+ * `disableDevicePush` turns the switch off as soon as either the device unsubscribed or the server
+ * removed it, and lets the server call (`push.remove`) finish in the background. An enable that registered meanwhile could
  * see that late removal land after its `push.register` and empty `push:{uid}`, so enable — after
  * the permission prompt (still the click's first await) — waits for THIS account's pending removal,
  * resolved or refused, before it subscribes; at most 10 s, after which it goes ahead. A refused or
@@ -41,6 +41,8 @@ const register = vi.fn();
 const remove = vi.fn();
 const apiClient = {
   push: { getConfig, register, remove },
+  // No apiHost is stored, so the session is on the default server (`sessionMatches`).
+  getEndpoint: () => new ApiClient().getEndpoint(),
 } as unknown as ApiClient;
 const settlers: (() => void)[] = [];
 
