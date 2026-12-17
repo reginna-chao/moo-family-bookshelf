@@ -635,9 +635,14 @@ const PUBLIC_ROUTE = `/api/user/${USER3}/verify`;
 describe("Rate limit tiers — KV fallback (deployment without the bindings)", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    // The KV counters key on the minute bucket: pin Date (only) to a minute's start so no case
+    // straddles a boundary and starts a fresh counter mid-test.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
