@@ -27,6 +27,8 @@ const IGNORED = [
   "qr:",
   "verifyfail:",
   "ratelimit:",
+  // Device push addresses: restoring stale ones only produces failed deliveries.
+  "push:",
 ];
 const RECORD_FIELDS = ["key", "value", "expiration", "metadata"];
 const OBJECT_PATH =

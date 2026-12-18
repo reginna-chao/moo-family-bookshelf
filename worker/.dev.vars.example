@@ -9,3 +9,10 @@ DEV_MODE=1
 # Unset = v1 hashes, everything still works. Only local PIN records written WITH a pepper
 # answer 503 VERIFY_UNAVAILABLE once it is removed or changed: delete that verify: record and set the PIN again.
 # VERIFY_PEPPER=
+
+# Optional: borrow push notifications (VAPID). Unset = no push locally: the PWA hides the switch.
+# Generate a pair with `node scripts/generate-vapid-keys.mjs` (from the repo root); the subject is an
+# https: or mailto: contact the push services can reach. All three must be set together.
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=

@@ -249,6 +249,7 @@ describe("src/routes/** KV access boundary", () => {
       "publicShelf.ts",
       "user.ts",
       "userNewBookDefault.ts",
+      "userPush.ts",
       "userSettings.ts",
       "verify.ts",
     ]);
@@ -597,5 +598,44 @@ describe("settings:{userId} single-writer invariant", () => {
     expect(accountSettingsPutImporters(SRC_FILES)).toEqual([
       ACCOUNT_SETTINGS_ROUTE,
     ]);
+  });
+});
+
+// --- (v) push:{userId} has exactly two writers: its routes and the borrow-notify write-back ---
+
+const PUSH_WRITERS = ["routes/userPush.ts", "services/borrowNotify.ts"];
+
+/** Modules under `src/` that can reach `putPushSubscriptions` (named specifier or DAL wildcard). */
+function pushPutImporters(files: ScannedFile[]): string[] {
+  return files
+    .filter(
+      (file) =>
+        specifierRe("putPushSubscriptions").test(file.source) ||
+        wildcardBindingRe("kv/pushSubscriptions").test(file.source),
+    )
+    .map((file) => file.path)
+    .sort();
+}
+
+describe("push:{userId} writer set", () => {
+  it("finds an injected extra importer (detector companion)", () => {
+    const injected = pushPutImporters([
+      ...SRC_FILES,
+      {
+        path: "routes/__named__.ts",
+        source: `import { putPushSubscriptions } from "../kv/pushSubscriptions";`,
+      },
+      {
+        path: "routes/__namespace__.ts",
+        source: `import * as dal from "../kv/pushSubscriptions";`,
+      },
+    ]);
+    expect(injected).toContain("routes/__named__.ts");
+    expect(injected).toContain("routes/__namespace__.ts");
+  });
+
+  it("is imported by routes/userPush.ts and services/borrowNotify.ts and by nothing else", () => {
+    // Equality: the account teardown deletes the key through its own accessor, never this put.
+    expect(pushPutImporters(SRC_FILES)).toEqual(PUSH_WRITERS);
   });
 });

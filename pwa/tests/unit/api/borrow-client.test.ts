@@ -12,6 +12,10 @@ import {
  * ApiClient borrow methods (PWA): request wiring and the borrow-list payload
  * validation.
  *
+ * listBorrowRequests without options shares a read of the list already under
+ * way; `{ fresh: true }` reaches the transport and waits that read out, then
+ * sends its own (the sharing rules themselves: transport.test.ts).
+ *
  * listBorrowRequests payload validation — runtime boundary validation of the
  * borrow-list payload, driven through the public `listBorrowRequests` surface
  * instead of importing `sanitizeBorrowRequests` directly: the contract is what a
@@ -163,6 +167,50 @@ describe("ApiClient borrow methods (PWA)", () => {
 
       await expect(client.listBorrowRequests(FAMILY_ID)).rejects.toThrow(
         "FORBIDDEN: Not a member of this family",
+      );
+    });
+
+    it("shares a read already under way when called without options", async () => {
+      let answer!: () => void;
+      mockFetch.mockReturnValueOnce(
+        new Promise((r) => {
+          answer = () => r(jsonResponse({ data: [makeBorrowRequest()] }));
+        }),
+      );
+
+      const first = client.listBorrowRequests(FAMILY_ID);
+      const second = client.listBorrowRequests(FAMILY_ID);
+      answer();
+
+      await expect(second).resolves.toEqual(await first);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("with { fresh: true }, waits out a read under way and answers with a new one", async () => {
+      let answerOld!: () => void;
+      mockFetch.mockReturnValueOnce(
+        new Promise((r) => {
+          answerOld = () =>
+            r(
+              jsonResponse({ data: [makeBorrowRequest({ requestId: "old" })] }),
+            );
+        }),
+      );
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ data: [makeBorrowRequest({ requestId: "new" })] }),
+      );
+
+      const plain = client.listBorrowRequests(FAMILY_ID);
+      const fresh = client.listBorrowRequests(FAMILY_ID, { fresh: true });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      answerOld();
+
+      expect((await plain).map((r) => r.requestId)).toEqual(["old"]);
+      expect((await fresh).map((r) => r.requestId)).toEqual(["new"]);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockFetch.mock.calls[1][0]).toBe(
+        `${ENDPOINT}/api/family/${FAMILY_ID}/borrow`,
       );
     });
   });

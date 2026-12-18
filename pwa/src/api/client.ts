@@ -4,7 +4,6 @@
 import { validateEndpointUrl } from "moo-family-bookshelf-shared/api/endpointUrl";
 import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import {
-  sanitizeBorrowRequestText,
   sanitizeFamilyBookshelfText,
   sanitizeFamilyGroupText,
   sanitizeMemberText,
@@ -36,11 +35,7 @@ import type {
   VersionInfo,
 } from "moo-family-bookshelf-shared/api/types";
 import { BorrowStatus } from "moo-family-bookshelf-shared/borrow/types";
-import type {
-  BorrowRequest,
-  CreateBorrowPayload,
-} from "moo-family-bookshelf-shared/borrow/types";
-import { sanitizeBorrowRequests } from "moo-family-bookshelf-shared/borrow/validation";
+import type { CreateBorrowPayload } from "moo-family-bookshelf-shared/borrow/types";
 import {
   sanitizeFamilyMember,
   sanitizeFamilyMembersResponse,
@@ -52,9 +47,12 @@ import { adoptRotatedVerifyToken } from "moo-family-bookshelf-shared/api/verifyT
 import { assertHexId } from "moo-family-bookshelf-shared/api/hexId";
 import { currentSecretBody } from "moo-family-bookshelf-shared/api/currentSecretBody";
 import { DEFAULT_API_ENDPOINT } from "../constants";
+import { borrowRequestApi } from "./borrowRequestApi";
 import { sanitizeEnvelope, unwrap, unwrapVoid } from "./envelopeHelpers";
+import { bindHttpVerbs } from "./httpVerbs";
+import { pushSubscriptionApi } from "./pushSubscriptionApi";
 import { fetchPublicShelf } from "./publicShelfFetch";
-import { ApiTransport } from "./transport";
+import { ApiTransport, type GetOptions } from "./transport";
 import { fetchVersion } from "moo-family-bookshelf-shared/api/versionFetch";
 import { shapeRefreshResponse } from "./refreshResponse";
 
@@ -83,14 +81,17 @@ export { validateEndpointUrl };
 export { BoolFlag, BorrowStatus, ApiError };
 export { PERSONAL_BOOKS_SCHEMA_VERSION } from "moo-family-bookshelf-shared/api/types";
 export type * from "./clientTypes";
-
-function jsonInit(method: string, body?: unknown): RequestInit {
-  return { method, body: body != null ? JSON.stringify(body) : undefined };
-}
+/** Not a wire type: the options `listBorrowRequests` takes (defined in `./transport`). */
+export type { GetOptions };
 
 export class ApiClient {
   private baseUrl: string;
   private transport = new ApiTransport(() => this.baseUrl);
+  /** The HTTP verbs every method below sends through (`./httpVerbs`). */
+  private readonly http = bindHttpVerbs(
+    <T>(path: string, init?: RequestInit, opts?: GetOptions) =>
+      this.request<T>(path, init, false, opts),
+  );
 
   constructor(apiUrl?: string) {
     this.baseUrl = validateEndpointUrl(apiUrl || DEFAULT_API_ENDPOINT);
@@ -118,28 +119,6 @@ export class ApiClient {
     return fetchVersion(this.baseUrl);
   }
 
-  // --- HTTP helpers ---
-
-  private get<T>(path: string): Promise<ApiResponse<T>> {
-    return this.request(path);
-  }
-
-  private post<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
-    return this.request(path, jsonInit("POST", body));
-  }
-
-  private put<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
-    return this.request(path, jsonInit("PUT", body));
-  }
-
-  private del<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
-    return this.request(path, jsonInit("DELETE", body));
-  }
-
-  private patch<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
-    return this.request(path, jsonInit("PATCH", body));
-  }
-
   // --- Auth ---
 
   /** Family lookup by pre-hashed userId (server never sees the email). Unused by the PWA today, kept
@@ -153,7 +132,7 @@ export class ApiClient {
     if (opts?.verifySecret !== undefined) {
       body.verifySecret = opts.verifySecret;
     }
-    return this.post("/api/auth/lookup", body);
+    return this.http.post("/api/auth/lookup", body);
   }
 
   /** Extend the current token's lifetime. `isRetry` so a 401 never reaches the token refresher; a
@@ -174,16 +153,16 @@ export class ApiClient {
   // --- Personal Settings ---
 
   /** Account settings (#460); `shared/api/accountSettings` validates both replies. */
-  readonly accountSettings = accountSettingsApi({
-    get: (path) => this.get<unknown>(path),
-    patch: (path, body) => this.patch<unknown>(path, body),
-  });
+  readonly accountSettings = accountSettingsApi(this.http);
+
+  /** Borrow-notification subscription of this device (PWA only); see `./pushSubscriptionApi`. */
+  readonly push = pushSubscriptionApi(this.http);
 
   /** Read as `unknown`; structure layer (coerces each book's `BoolFlag` fields) then text layer, on
    *  the whole envelope. See docs/architecture.md → 伺服器回傳資料的檢查 and → API client 的回應處理. */
   async getPersonalBooks(userId: string): Promise<ApiResponse<PersonalBooks>> {
     assertHexId(userId, "userId");
-    const res = await this.get<unknown>(`/api/user/${userId}/books`);
+    const res = await this.http.get<unknown>(`/api/user/${userId}/books`);
     return sanitizeEnvelope(
       sanitizePersonalBooksResponse<PersonalBooks>(res),
       sanitizePersonalBooksText,
@@ -195,7 +174,7 @@ export class ApiClient {
     data: PersonalBooks & { expectedLastUpdated?: string },
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
-    return this.put(`/api/user/${userId}/books`, data);
+    return this.http.put(`/api/user/${userId}/books`, data);
   }
 
   /** Partial save of only the changed books, cutting upload vs the full PUT. Unknown bookIds are
@@ -205,7 +184,7 @@ export class ApiClient {
     changes: Array<{ bookId: BookEntry["bookId"]; isShared: BoolFlag }>,
   ): Promise<ApiResponse<{ ok: boolean; applied: number }>> {
     assertHexId(userId, "userId");
-    return this.patch(`/api/user/${userId}/books`, { changes });
+    return this.http.patch(`/api/user/${userId}/books`, { changes });
   }
 
   /** Viewer-private family-shelf prefs (v1.5.0), server-side for Extension/PWA parity. A sent list
@@ -217,7 +196,7 @@ export class ApiClient {
     ApiResponse<{ ok: boolean; hidden: string[]; favorites: string[] }>
   > {
     assertHexId(userId, "userId");
-    return this.put(`/api/user/${userId}/family-prefs`, prefs);
+    return this.http.put(`/api/user/${userId}/family-prefs`, prefs);
   }
 
   // --- Family Group ---
@@ -233,7 +212,7 @@ export class ApiClient {
       userId,
       displayName: displayName ?? "",
     };
-    const res = await this.post<FamilyGroup>("/api/family", body);
+    const res = await this.http.post<FamilyGroup>("/api/family", body);
     return sanitizeEnvelope(res, sanitizeIssuedFamilyGroup);
   }
 
@@ -251,7 +230,7 @@ export class ApiClient {
     if (opts?.qrToken !== undefined) body.qrToken = opts.qrToken;
     if (opts?.recovery !== undefined) body.recovery = opts.recovery;
     return sanitizeEnvelope(
-      await this.post(`/api/family/${familyId}/join`, body),
+      await this.http.post(`/api/family/${familyId}/join`, body),
       sanitizeIssuedCredentials,
     );
   }
@@ -264,7 +243,7 @@ export class ApiClient {
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
     const body = currentSecretBody(currentSecret);
-    return this.del(`/api/family/${familyId}/member/${userId}`, body);
+    return this.http.del(`/api/family/${familyId}/member/${userId}`, body);
   }
 
   async removeMember(
@@ -272,7 +251,7 @@ export class ApiClient {
     targetUserId: string,
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(targetUserId, "targetUserId");
-    return this.del(`/api/family/${familyId}/member/${targetUserId}`);
+    return this.http.del(`/api/family/${familyId}/member/${targetUserId}`);
   }
 
   /** Lift `removeMember`'s kicked tombstone early. Does NOT re-add anyone (UnkickNotice's copy must
@@ -282,7 +261,7 @@ export class ApiClient {
     targetUserId: string,
   ): Promise<ApiResponse<UnkickResult>> {
     assertHexId(targetUserId, "targetUserId");
-    return this.del(`/api/family/${familyId}/kicked/${targetUserId}`);
+    return this.http.del(`/api/family/${familyId}/kicked/${targetUserId}`);
   }
 
   async transferOwnership(
@@ -293,7 +272,7 @@ export class ApiClient {
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
     assertHexId(newOwnerId, "newOwnerId");
-    return this.put(`/api/family/${familyId}/transfer`, {
+    return this.http.put(`/api/family/${familyId}/transfer`, {
       userId,
       newOwnerId,
       ...currentSecretBody(currentSecret),
@@ -303,7 +282,7 @@ export class ApiClient {
   /** Read as `unknown` until `sanitizeFamilyMembersResponse` checks it; the whole envelope is checked
    *  so an `error` one reaches the caller unchanged. See docs/architecture.md → API client 的回應處理. */
   async getFamilyMembers(familyId: string): Promise<ApiResponse<FamilyGroup>> {
-    const res = await this.get<unknown>(`/api/family/${familyId}/members`);
+    const res = await this.http.get<unknown>(`/api/family/${familyId}/members`);
     // Structure layer first (rebuilds `data.members`, normalizes `apiEndpoint`), then the text layer
     // (`familyId` / `ownerId` / `createdAt`): docs/architecture.md → 伺服器回傳資料的檢查.
     return sanitizeEnvelope(
@@ -318,9 +297,12 @@ export class ApiClient {
     displayName: string,
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
-    return this.put(`/api/family/${familyId}/member/${userId}/displayName`, {
-      displayName,
-    });
+    return this.http.put(
+      `/api/family/${familyId}/member/${userId}/displayName`,
+      {
+        displayName,
+      },
+    );
   }
 
   // --- Account ---
@@ -332,7 +314,7 @@ export class ApiClient {
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
     const body = currentSecret === undefined ? undefined : { currentSecret };
-    return this.del(`/api/user/${userId}`, body);
+    return this.http.del(`/api/user/${userId}`, body);
   }
 
   // --- Family Bookshelf ---
@@ -342,7 +324,9 @@ export class ApiClient {
   async getFamilyBookshelf(
     familyId: string,
   ): Promise<ApiResponse<FamilyBookshelf>> {
-    const res = await this.get<unknown>(`/api/family/${familyId}/bookshelf`);
+    const res = await this.http.get<unknown>(
+      `/api/family/${familyId}/bookshelf`,
+    );
     return sanitizeEnvelope(
       sanitizeFamilyBookshelfResponse<FamilyBookshelf>(res),
       sanitizeFamilyBookshelfText,
@@ -351,32 +335,20 @@ export class ApiClient {
 
   // --- Borrow Requests (v1.1.0) ---
 
-  async createBorrowRequest(
-    familyId: string,
-    payload: CreateBorrowPayload,
-  ): Promise<BorrowRequest> {
-    const res = await this.post<BorrowRequest>(
-      `/api/family/${familyId}/borrow`,
-      payload,
-    );
-    return sanitizeRecord(unwrap(res), sanitizeBorrowRequestText);
+  /** The requests themselves live in `./borrowRequestApi`; the methods below keep their names. */
+  private readonly borrow = borrowRequestApi(this.http);
+
+  createBorrowRequest(familyId: string, payload: CreateBorrowPayload) {
+    return this.borrow.create(familyId, payload);
   }
 
-  /** Read as `unknown` until `sanitizeBorrowRequests` checks it; `unwrap` runs first, owning the
-   *  envelope contract (`ApiError` on `error`, `EMPTY_RESPONSE` on missing data). */
-  async listBorrowRequests(familyId: string): Promise<BorrowRequest[]> {
-    const res = await this.get<unknown>(`/api/family/${familyId}/borrow`);
-    return sanitizeBorrowRequests(unwrap(res));
+  /** `{ fresh: true }` never reuses a read of the list that was already under way. */
+  listBorrowRequests(familyId: string, opts?: GetOptions) {
+    return this.borrow.list(familyId, opts);
   }
 
-  async updateBorrowStatus(
-    requestId: string,
-    status: BorrowStatus,
-  ): Promise<BorrowRequest> {
-    const res = await this.patch<BorrowRequest>(`/api/borrow/${requestId}`, {
-      status,
-    });
-    return sanitizeRecord(unwrap(res), sanitizeBorrowRequestText);
+  updateBorrowStatus(requestId: string, status: BorrowStatus) {
+    return this.borrow.updateStatus(requestId, status);
   }
 
   /** Read as `unknown` until `sanitizeFamilyMember` checks it (`unwrap` first); an unusable payload
@@ -386,7 +358,7 @@ export class ApiClient {
     uid: string,
     settings: MemberSettingsPayload,
   ): Promise<FamilyMember> {
-    const res = await this.patch<unknown>(
+    const res = await this.http.patch<unknown>(
       `/api/family/${familyId}/member/${uid}`,
       settings,
     );
@@ -408,7 +380,7 @@ export class ApiClient {
    *  envelope, not a throw. See docs/architecture.md → 伺服器回傳資料的檢查 and → API client 的回應處理. */
   async getVerifyMethod(userId: string): Promise<ApiResponse<VerifyInfo>> {
     assertHexId(userId, "userId");
-    const res = await this.get<unknown>(`/api/user/${userId}/verify`);
+    const res = await this.http.get<unknown>(`/api/user/${userId}/verify`);
     return sanitizeVerifyInfoResponse<VerifyInfo>(res);
   }
 
@@ -417,13 +389,16 @@ export class ApiClient {
     userId: string,
   ): Promise<ApiResponse<VerifyPromptedInfo>> {
     assertHexId(userId, "userId");
-    return this.get(`/api/user/${userId}/verify/prompted`);
+    return this.http.get(`/api/user/${userId}/verify/prompted`);
   }
 
   /** A new pin / pattern revokes the old token (#378): its replacement is on this client on return. */
   async setVerifyMethod(userId: string, body: SetVerifyBody) {
     assertHexId(userId, "userId");
-    const res = await this.put<unknown>(`/api/user/${userId}/verify`, body);
+    const res = await this.http.put<unknown>(
+      `/api/user/${userId}/verify`,
+      body,
+    );
     return adoptRotatedVerifyToken(res, (token) => this.setAuthToken(token));
   }
 
@@ -432,14 +407,14 @@ export class ApiClient {
     userId: string,
   ): Promise<ApiResponse<{ ok: boolean }>> {
     assertHexId(userId, "userId");
-    return this.post(`/api/user/${userId}/verify/prompted`);
+    return this.http.post(`/api/user/${userId}/verify/prompted`);
   }
 
   // --- Public Shelf (v1.2.0) ---
 
   async listPublicShelves(userId: string): Promise<{ shelves: PublicShelf[] }> {
     assertHexId(userId, "userId");
-    const res = await this.get<{ shelves: PublicShelf[] }>(
+    const res = await this.http.get<{ shelves: PublicShelf[] }>(
       `/api/user/${userId}/public-shelf`,
     );
     return sanitizeRecord(unwrap(res), sanitizePublicShelfListText);
@@ -450,7 +425,7 @@ export class ApiClient {
     body: { title: string; expiresDays: number | null },
   ): Promise<{ shelf: PublicShelf }> {
     assertHexId(userId, "userId");
-    const res = await this.post<{ shelf: PublicShelf }>(
+    const res = await this.http.post<{ shelf: PublicShelf }>(
       `/api/user/${userId}/public-shelf`,
       body,
     );
@@ -463,7 +438,7 @@ export class ApiClient {
     body: { title?: string; expiresDays?: number | null },
   ): Promise<{ shelf: PublicShelf }> {
     assertHexId(userId, "userId");
-    const res = await this.put<{ shelf: PublicShelf }>(
+    const res = await this.http.put<{ shelf: PublicShelf }>(
       `/api/user/${userId}/public-shelf/${shelfId}`,
       body,
     );
@@ -475,7 +450,7 @@ export class ApiClient {
     shelfId: string,
   ): Promise<{ shelf: PublicShelf }> {
     assertHexId(userId, "userId");
-    const res = await this.post<{ shelf: PublicShelf }>(
+    const res = await this.http.post<{ shelf: PublicShelf }>(
       `/api/user/${userId}/public-shelf/${shelfId}/reset-token`,
     );
     return sanitizeRecord(unwrap(res), sanitizePublicShelfResultText);
@@ -485,7 +460,9 @@ export class ApiClient {
    *  closed (the snapshot stays readable until this succeeds). */
   async deletePublicShelf(userId: string, shelfId: string): Promise<void> {
     assertHexId(userId, "userId");
-    const res = await this.del(`/api/user/${userId}/public-shelf/${shelfId}`);
+    const res = await this.http.del(
+      `/api/user/${userId}/public-shelf/${shelfId}`,
+    );
     unwrapVoid(res);
   }
 
@@ -500,7 +477,8 @@ export class ApiClient {
     path: string,
     init?: RequestInit,
     isRetry = false,
+    opts?: GetOptions,
   ): Promise<ApiResponse<T>> {
-    return this.transport.request<T>(path, init, isRetry);
+    return this.transport.request<T>(path, init, isRetry, opts);
   }
 }

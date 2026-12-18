@@ -250,6 +250,44 @@ curl -X PUT https://YOUR_WORKER/api/family/{familyId}/endpoint \
 
 這些限制的目的：家庭端點會散布給所有成員的裝置使用，此檢查避免管理者把成員的連線導向常見的內網字面位址。指向內網的「網域名稱」無法在此辨識，不在防護範圍內。
 
+## 借閱通知（選用）
+
+PWA 設定頁的「借閱通知」開關，需要伺服器上有一組 VAPID 金鑰（推播服務用它確認通知真的來自你的伺服器）。不設定的話，PWA 不會顯示這個開關，其他功能照常運作。設定之後，有家人送出借閱申請時會通知書主，申請被借出或被拒絕時會通知申請人；通知只說是哪一種事件，不帶書名或家人名稱。
+
+1. 產生金鑰。在 repo 根目錄執行，畫面會印出兩行，不會寫入任何檔案：
+
+   ```bash
+   node scripts/generate-vapid-keys.mjs
+   ```
+
+   印出的 `VAPID_PRIVATE_KEY` 是私鑰，存進密碼管理器，不要放進 KV、R2 或 GitHub。dev 與 production 建議各產生一組。
+
+2. 在 `worker/` 目錄把三個 secret 寫進正式 Worker（每一行都會要你貼上值）：
+
+   ```bash
+   pnpm exec wrangler secret put VAPID_PUBLIC_KEY --env production
+   pnpm exec wrangler secret put VAPID_PRIVATE_KEY --env production
+   pnpm exec wrangler secret put VAPID_SUBJECT --env production
+   ```
+
+   dev Worker 用另一組金鑰，把同樣三行的 `--env production` 換成 `--env=""`。`VAPID_SUBJECT` 填一個 `https:` 網址或 `mailto:` 信箱，推播服務有問題時會用它聯絡管理者；官方伺服器使用 `https://reginna-chao.github.io/moo-family-bookshelf/`。
+
+   三個值要一起設定。少了任何一個，或公鑰、私鑰的長度不對（公鑰解碼後 65 bytes、私鑰 32 bytes），伺服器都當作沒有設定：PWA 不顯示開關，`PUT /api/user/:id/push` 回 404 `PUSH_NOT_CONFIGURED`。
+
+3. 驗收：
+   - `pnpm exec wrangler secret list --env production` 的輸出要有這三個名稱。
+   - 在手機或電腦的 PWA 開啟設定頁的「借閱通知」，再請另一位家人送出一筆借閱申請，書主的裝置要收到通知。iPhone、iPad 要先把 PWA 加入主畫面，從主畫面開啟才能開啟通知。
+
+4. 本機開發：在 `worker/.dev.vars` 加上三行（範例見 `.dev.vars.example`），不要用正式的那一組。不加也可以，本機就是沒有推播。
+
+設定之後要知道的事：
+
+- **更換金鑰**：換成新的一組之後，所有既有的訂閱都會失效。使用者下次開啟 PWA 時，開關會顯示為關閉，重新開啟即可；伺服器上舊的訂閱資料在 30 天沒有更新後自動刪除。
+- **停用**：刪除這三個 secret 即可。之後伺服器不再送出任何通知，PWA 也不再顯示開關；伺服器上的訂閱資料在 30 天沒有更新後自動刪除。
+- **不在備份裡**：`push:` 開頭的訂閱資料不會進每日備份（見「KV 每日備份與還原演練」）。還原之後，開著通知的裝置要等上次登記滿 7 天、再開啟 PWA 時才會自動重新登記，在那之前收不到通知；使用者也可以把開關關掉再開啟。
+- **Workers Logs**：送不出去的通知會留下 `PUSH_NOTIFY_PARTIAL_FAILURE`（只有失敗數量與推播服務的主機名稱），其他錯誤是 `PUSH_NOTIFY_FAILED` 或 `PUSH_BACKGROUND_TASK_FAILED`，都不含 userId 或推播位址。大量失敗、而且每一家推播服務都失敗，通常表示金鑰設錯了。
+- **用量**：每個帳號最多 10 個訂閱，開關每小時合計最多 10 次。每次借閱事件會讀一次 KV，對每個訂閱各送一次推播；推播服務回報訂閱已失效，或某個訂閱超過 7 天沒更新時，才會多寫一次 KV。
+
 ## 本地開發
 
 ```bash

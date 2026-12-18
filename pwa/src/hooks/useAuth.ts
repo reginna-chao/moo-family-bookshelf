@@ -4,6 +4,7 @@ import {
   tryParseInviteParam,
   tryParseQrParams,
 } from "@/utils/authUrlParams";
+import { releaseDevicePush } from "@/utils/devicePush";
 import {
   buildRememberedSyncCode,
   clearSessionForInvite,
@@ -71,6 +72,7 @@ export function useAuth(): UseAuthReturn {
     if (qrParams) {
       // Clear any existing auth to force fresh login through LandingPage
       forceClearStorage();
+      void releaseDevicePush();
       setInitialSyncCode(qrParams.syncCode);
       setQrUserId(qrParams.userId);
       if (qrParams.qrToken) {
@@ -83,6 +85,7 @@ export function useAuth(): UseAuthReturn {
     // Only a decodable invite ends the current session (before step 3), then pre-fills (no auto-submit)
     if (inviteSyncCode) {
       clearSessionForInvite();
+      void releaseDevicePush();
       setInitialSyncCode(inviteSyncCode);
     }
 
@@ -122,6 +125,8 @@ export function useAuth(): UseAuthReturn {
   const logout = useCallback((): void => {
     const code = buildRememberedSyncCode();
     clearStorage();
+    // This device stops receiving the account's borrow notifications on every way out.
+    void releaseDevicePush();
     setAuth(null);
     setQrUserId("");
     setQrToken("");
@@ -132,6 +137,7 @@ export function useAuth(): UseAuthReturn {
 
   const forceLogout = useCallback((): void => {
     forceClearStorage();
+    void releaseDevicePush();
     setAuth(null);
     setQrUserId("");
     setQrToken("");

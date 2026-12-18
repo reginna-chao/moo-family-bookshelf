@@ -4,6 +4,7 @@ import { SettingsDeleteAccountSection } from "@/components/SettingsDeleteAccount
 import { SettingsFamilySection } from "@/components/SettingsFamilySection";
 import { SettingsLeaveFamilySection } from "@/components/SettingsLeaveFamilySection";
 import { SettingsLogoutSection } from "@/components/SettingsLogoutSection";
+import { SettingsNotificationSection } from "@/components/SettingsNotificationSection";
 import { SettingsPersonalSection } from "@/components/SettingsPersonalSection";
 
 interface SettingsPageProps {
@@ -38,6 +39,9 @@ export function SettingsPage({
         userId={userId}
         apiClient={apiClient}
       />
+
+      {/* Borrow notifications (this device) */}
+      <SettingsNotificationSection userId={userId} apiClient={apiClient} />
 
       {/* Family settings */}
       <SettingsFamilySection

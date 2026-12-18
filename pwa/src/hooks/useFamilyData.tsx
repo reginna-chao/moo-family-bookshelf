@@ -7,7 +7,7 @@ import React, {
   useRef,
   useMemo,
 } from "react";
-import { BoolFlag, BorrowStatus } from "@/api/client";
+import { BoolFlag, BorrowStatus, type GetOptions } from "@/api/client";
 import type {
   ApiClient,
   BookEntry,
@@ -63,7 +63,7 @@ interface FamilyDataState {
   borrowRequests: BorrowRequest[];
   borrowRequestsState: BorrowLoadState;
   borrowRequestsError: string | null;
-  refreshBorrowRequests: () => Promise<void>;
+  refreshBorrowRequests: (opts?: GetOptions) => Promise<void>;
   /** Set a request's status locally after a successful PATCH instead of re-fetching, so a stale
    *  KV read-after-write cannot roll the confirmed state back. */
   applyBorrowStatus: (requestId: string, status: BorrowStatus) => void;
@@ -127,9 +127,7 @@ export function FamilyDataProvider({
   const [ownerId, setOwnerId] = useState("");
   const [membersState, setMembersState] = useState<LoadState>("loading");
   const [membersError, setMembersError] = useState("");
-  const [familyEndpoint, setFamilyEndpoint] = useState<string | undefined>(
-    undefined,
-  );
+  const [familyEndpoint, setFamilyEndpoint] = useState<string>();
 
   // --- Bookshelf state ---
   const [bookshelfMembers, setBookshelfMembers] = useState<MemberBooks[]>([]);
@@ -283,22 +281,23 @@ export function FamilyDataProvider({
     }
   }, [familyId, apiClient, userId]);
 
-  const refreshBorrowRequests = useCallback(async () => {
-    setBorrowRequestsState((prev) =>
-      prev === "loaded" ? "loaded" : "loading",
-    );
-    setBorrowRequestsError(null);
-    try {
-      const requests = await apiClient.listBorrowRequests(familyId);
-      if (!mountedRef.current) return;
-      setBorrowRequests(requests);
-      setBorrowRequestsState("loaded");
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setBorrowRequestsError(err instanceof Error ? err.message : "載入失敗");
-      setBorrowRequestsState("error");
-    }
-  }, [familyId, apiClient]);
+  const refreshBorrowRequests = useCallback(
+    async (opts?: GetOptions) => {
+      setBorrowRequestsState((prev) => (prev === "loaded" ? prev : "loading"));
+      setBorrowRequestsError(null);
+      try {
+        const requests = await apiClient.listBorrowRequests(familyId, opts);
+        if (!mountedRef.current) return;
+        setBorrowRequests(requests);
+        setBorrowRequestsState("loaded");
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setBorrowRequestsError(err instanceof Error ? err.message : "載入失敗");
+        setBorrowRequestsState("error");
+      }
+    },
+    [familyId, apiClient],
+  );
 
   const applyBorrowStatus = useCallback(
     (requestId: string, status: BorrowStatus) => {

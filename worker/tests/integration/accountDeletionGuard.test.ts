@@ -8,6 +8,7 @@ import { failFirstWriteTo, watchKvOps } from "../helpers/kvOps";
 import { authTokenKey, seedAuthToken, tokenOwner } from "../helpers/auth";
 import { rateLimitBindings } from "../helpers/rateLimitBindings";
 import { ALICE, BOB } from "../helpers/ids";
+import { fcmEndpoint, pushEntry, RFC8291, vapidEnv } from "../helpers/push";
 import {
   BoolFlag,
   kvKeys,
@@ -41,6 +42,8 @@ import type { Env } from "../../src/utils/env";
  * Marks are seeded directly in this file; a real deletion's mark is exercised in
  * `userDeleteConcurrentWrites.test.ts`. `DEV_MODE` is on (rate limits are not under
  * test) except in the one case that shows the same read under production bindings.
+ * The VAPID keys are set so the push routes take their full path; an account also
+ * carries one push subscription, written directly, so the wipe has a `push:` to remove.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -80,7 +83,9 @@ function call(
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
-  return Promise.resolve(app.request(path, init, { KV: kv, DEV_MODE: "1" }));
+  return Promise.resolve(
+    app.request(path, init, { KV: kv, DEV_MODE: "1", ...vapidEnv() }),
+  );
 }
 
 async function dataOf(res: Response, status: number): Promise<Json> {
@@ -94,7 +99,7 @@ interface Owner {
   shelf: PublicShelf;
 }
 
-/** A real account: family, books, public shelf. */
+/** A real account: family, books, public shelf, one push subscription. */
 async function seedOwner(): Promise<Owner> {
   const family = await dataOf(
     await call("POST", "/api/family", undefined, { userId: USER }),
@@ -112,6 +117,10 @@ async function seedOwner(): Promise<Owner> {
       expiresDays: null,
     }),
     201,
+  );
+  await kv.put(
+    kvKeys.pushSubscriptions(USER),
+    JSON.stringify({ subscriptions: [pushEntry(fcmEndpoint(1))] }),
   );
   return { token: family.authToken, familyId: family.familyId, shelf };
 }
@@ -134,6 +143,7 @@ async function expectWiped(owner: Owner): Promise<void> {
     kvKeys.publicShelf(owner.shelf.shareToken),
     kvKeys.member(USER),
     kvKeys.accountSettings(USER),
+    kvKeys.pushSubscriptions(USER),
     kvKeys.auth(USER),
   ]) {
     expect(await kv.get(key), key).toBeNull();
@@ -199,6 +209,23 @@ const WRITES: {
     send: ({ token, shelf }) =>
       call("PUT", `/api/user/${USER}/public-shelf/${shelf.shelfId}`, token, {
         title: "Renamed",
+      }),
+  },
+  {
+    label: "PUT /push",
+    status: 200,
+    send: ({ token }) =>
+      call("PUT", `/api/user/${USER}/push`, token, {
+        endpoint: fcmEndpoint(2),
+        keys: { p256dh: RFC8291.uaPublic, auth: RFC8291.authSecret },
+      }),
+  },
+  {
+    label: "POST /push/remove (an endpoint not on the list)",
+    status: 200,
+    send: ({ token }) =>
+      call("POST", `/api/user/${USER}/push/remove`, token, {
+        endpoint: fcmEndpoint(2),
       }),
   },
   {

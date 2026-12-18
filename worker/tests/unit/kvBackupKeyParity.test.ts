@@ -87,6 +87,7 @@ const EXPECTED: Record<string, string | null> = {
   publicShelves: "publicshelves:",
   newBookDefault: "newbookdefault:",
   accountSettings: "settings:",
+  pushSubscriptions: null,
   publicShelf: "public:",
 };
 

@@ -68,7 +68,7 @@ KV binding 的批次讀取：一次最多 100 個 key、算 1 次內部 subreque
 
 `user:`、`family:`、`member:`、`verify:`、`publicshelves:`、`public:`、`borrow:`、`borrows:family:`、`newbookdefault:`、`settings:`、`kicked:`
 
-不備份（短期憑證與計數）：`auth:`、`token:`、`tokenidx:`、`otp:`、`qr:`、`verifyfail:`、`ratelimit:`
+不備份（短期憑證與計數）：`auth:`、`token:`、`tokenidx:`、`otp:`、`qr:`、`verifyfail:`、`ratelimit:`、`push:`（裝置的推播位址，還原舊的只會送不出去）
 
 出現未列入兩邊的 key 類別時，備份停止並失敗，由告警反映；新增 key 家族必須同時更新允許清單。允許清單隨 tag 的正式部署一起上線（第 11 節）。
 

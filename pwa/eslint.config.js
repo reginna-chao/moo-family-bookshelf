@@ -11,12 +11,12 @@ import reactHooks from "eslint-plugin-react-hooks";
 // entry — split the file instead. Keys are relative to this directory.
 const MAX_LINES = 200;
 const MAX_LINES_LEGACY_CEILINGS = {
-  "src/App.tsx": 308,
-  "src/api/client.ts": 506,
+  "src/App.tsx": 298,
+  "src/api/client.ts": 484,
   "src/components/MemberList.tsx": 270,
   "src/components/PublicShareDialog.tsx": 298,
   "src/components/PatternLock.tsx": 276,
-  "src/hooks/useFamilyData.tsx": 442,
+  "src/hooks/useFamilyData.tsx": 441,
   "src/hooks/usePublicShelfActions.ts": 278,
   "src/pages/BorrowPage.tsx": 259,
   "src/pages/FamilyShelfPage.tsx": 219,
