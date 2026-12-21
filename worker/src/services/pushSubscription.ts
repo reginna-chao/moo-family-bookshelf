@@ -6,16 +6,21 @@ import {
   type PushSubscriptionEntry,
   type PushSubscriptionRecord,
 } from "../kv/schema";
+import { HEX_64 } from "./authRecord";
 import { decodeBase64Url } from "./webPush/base64url";
 
 /** Longest endpoint accepted (and the longest one `remove` will look for). */
 export const PUSH_ENDPOINT_MAX_LENGTH = 2048;
 
-/** What a device registers; the stored entry adds the two timestamps. */
+/** What a device sends; the stored entry adds the login's `tokenHash` and the two timestamps. */
 export type PushSubscriptionKeys = Pick<
   PushSubscriptionEntry,
   "endpoint" | "p256dh" | "auth"
 >;
+
+/** A device's keys plus the hash of the login that registers them (from the bearer, never the body). */
+export type PushRegistration = PushSubscriptionKeys &
+  Pick<PushSubscriptionEntry, "tokenHash">;
 
 const EXACT_PUSH_HOSTS: ReadonlySet<string> = new Set([
   "fcm.googleapis.com",
@@ -118,18 +123,20 @@ function isTimestamp(value: unknown): value is string {
 
 function toEntry(value: unknown): PushSubscriptionEntry | null {
   if (!isRecord(value)) return null;
-  const { endpoint, p256dh, auth, createdAt, refreshedAt } = value;
+  const { endpoint, p256dh, auth, tokenHash, createdAt, refreshedAt } = value;
   if (
     typeof endpoint !== "string" ||
     endpoint === "" ||
     typeof p256dh !== "string" ||
     typeof auth !== "string" ||
+    typeof tokenHash !== "string" ||
+    !HEX_64.test(tokenHash) ||
     !isTimestamp(createdAt) ||
     !isTimestamp(refreshedAt)
   ) {
     return null;
   }
-  return { endpoint, p256dh, auth, createdAt, refreshedAt };
+  return { endpoint, p256dh, auth, tokenHash, createdAt, refreshedAt };
 }
 
 /**
@@ -156,13 +163,14 @@ export function toPushSubscriptionRecord(
 }
 
 /**
- * Add or refresh one subscription. A known endpoint gets the new keys and
- * `refreshedAt` = `nowIso` (`createdAt` kept); a new one gets both timestamps.
+ * Add or refresh one subscription. A known endpoint gets the new keys, the new
+ * `tokenHash` (so it follows the login registering it now) and `refreshedAt` =
+ * `nowIso` (`createdAt` kept); a new one gets both timestamps.
  * Past `MAX_PUSH_SUBSCRIPTIONS` the least recently refreshed entries go.
  */
 export function upsertSubscription(
   record: PushSubscriptionRecord,
-  entry: PushSubscriptionKeys,
+  entry: PushRegistration,
   nowIso: string,
 ): PushSubscriptionRecord {
   const existing = record.subscriptions.find(

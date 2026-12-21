@@ -10,6 +10,9 @@ export interface PushMarker {
   at: number;
   /** The API server it was registered with (`apiClient.getEndpoint()`). */
   server: string;
+  /** The first characters of the login (auth token) it was registered with, set by `usePushResync`;
+   *  absent = login unknown, so the next resync registers once more. Never log or send it. */
+  tokenTag?: string;
 }
 
 /** Suffix shared with `removeUserKeys` in `hooks/authStorage.ts`, which clears it on logout. */
@@ -19,7 +22,8 @@ function markerKey(userId: string): string {
 
 /** The stored marker when it was written for `server`; anything unreadable, a marker without a
  *  server (older format) or another server's marker counts as none. The server is part of the
- *  marker because the same email on another server has the same userId (and storage key). */
+ *  marker because the same email on another server has the same userId (and storage key). A missing
+ *  or non-string `tokenTag` is left out and the marker stays valid. */
 export function readPushMarker(
   userId: string,
   server: string,
@@ -30,27 +34,32 @@ export function readPushMarker(
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
     const fields = parsed as Record<string, unknown>;
-    const { endpoint, at } = fields;
+    const { endpoint, at, tokenTag } = fields;
     if (typeof endpoint !== "string" || endpoint === "") return null;
     if (typeof at !== "number" || !Number.isFinite(at)) return null;
     if (typeof fields.server !== "string" || fields.server !== server) {
       return null;
     }
-    return { endpoint, at, server };
+    const marker: PushMarker = { endpoint, at, server };
+    if (typeof tokenTag === "string") marker.tokenTag = tokenTag;
+    return marker;
   } catch {
     return null;
   }
 }
 
 /** Throws when storage refuses the write, so `enable` fails instead of leaving an unmarked
- *  subscription. Returns the marker written, so a caller can later tell whether it is still there. */
+ *  subscription. Returns the marker written, so a caller can later tell whether it is still there.
+ *  Without a `tokenTag` the marker says "login unknown". */
 export function writePushMarker(
   userId: string,
   server: string,
   endpoint: string,
   at: number = Date.now(),
+  tokenTag?: string,
 ): PushMarker {
   const marker: PushMarker = { endpoint, at, server };
+  if (tokenTag !== undefined) marker.tokenTag = tokenTag;
   localStorage.setItem(markerKey(userId), JSON.stringify(marker));
   return marker;
 }

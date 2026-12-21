@@ -5,6 +5,8 @@ import {
   kvKeys,
   type PushSubscriptionEntry,
 } from "../../src/kv/schema";
+import { hashAuthToken } from "../../src/utils/crypto";
+import { authTokenKey, tokenOwner } from "../helpers/auth";
 import { createMockKV } from "../helpers/mockKv";
 import { watchKvOps } from "../helpers/kvOps";
 import { USER1, USER2 } from "../helpers/ids";
@@ -13,6 +15,7 @@ import {
   decryptPushJson,
   fcmEndpoint,
   pushEntry,
+  RFC8291,
   stubPushFetch,
   vapidEnv,
   type PushCall,
@@ -35,6 +38,11 @@ import {
  *
  * THE RESPONSE NEVER DEPENDS ON PUSH. A failing push service (thrown fetch, 500)
  * leaves the borrow response's status and body exactly as with no subscription.
+ *
+ * A SUBSCRIPTION FOLLOWS ITS LOGIN (#514). Every seeded entry carries the hash of
+ * its target's real login from `seedFamily`, so it is deliverable. The "login
+ * that registered it" cases seed nothing: they register through `PUT /push` and
+ * revoke through the routes a user reaches (a PIN save, leaving, newer logins).
  *
  * NO KEYS, NO COST. Without VAPID keys the borrow flow touches no `push:` key and
  * sends nothing; that the rest of its KV bill is unchanged is pinned op for op
@@ -129,12 +137,51 @@ async function seedFamily(vapid = true): Promise<Family> {
   };
 }
 
+/** Store `entries` under `key`, bound to that user's own login. See the header → "A SUBSCRIPTION FOLLOWS ITS LOGIN". */
 async function seedSubs(
+  family: Family,
   key: string,
   entries: PushSubscriptionEntry[],
 ): Promise<void> {
-  await kv.put(key, JSON.stringify({ subscriptions: entries }));
+  const token = key === OWNER_KEY ? family.ownerToken : family.borrowerToken;
+  const tokenHash = await hashAuthToken(token);
+  await kv.put(
+    key,
+    JSON.stringify({
+      subscriptions: entries.map((entry) => ({ ...entry, tokenHash })),
+    }),
+  );
 }
+
+/** Register `endpoint` for `userId` through the real `PUT /push`, as the login `token`. */
+async function registerDevice(
+  userId: string,
+  token: string,
+  endpoint: string,
+): Promise<void> {
+  const res = await send("PUT", `/api/user/${userId}/push`, {
+    body: {
+      endpoint,
+      keys: { p256dh: RFC8291.uaPublic, auth: RFC8291.authSecret },
+    },
+    token,
+  });
+  expect(res.status).toBe(200);
+}
+
+/** A login of `userId` through the join route; returns the token it issued. */
+async function login(family: Family, userId: string): Promise<string> {
+  const joined = await dataOf(
+    await send("POST", `/api/family/${family.familyId}/join`, {
+      body: { userId, displayName: "Again" },
+    }),
+    200,
+  );
+  return joined.authToken;
+}
+
+const deliveriesTo = (endpoint: string) =>
+  calls.filter((c) => c.url === endpoint).length;
 
 async function storedEndpoints(key: string): Promise<string[] | null> {
   const raw = await kv.get(key);
@@ -147,9 +194,10 @@ async function storedEndpoints(key: string): Promise<string[] | null> {
 async function createBorrow(
   family: Family,
   vapid = true,
+  bookId = BOOK.bookId,
 ): Promise<{ res: Response; data: Json }> {
   const res = await send("POST", `/api/family/${family.familyId}/borrow`, {
-    body: BOOK,
+    body: { ...BOOK, bookId },
     token: family.borrowerToken,
     vapid,
   });
@@ -206,11 +254,11 @@ afterEach(async () => {
 describe("borrow events — who is notified", () => {
   it("create sends borrow-request once to each of the owner's subscriptions, none to the borrower", async () => {
     const family = await seedFamily();
-    await seedSubs(OWNER_KEY, [
+    await seedSubs(family, OWNER_KEY, [
       pushEntry(fcmEndpoint("owner-a")),
       pushEntry(fcmEndpoint("owner-b")),
     ]);
-    await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+    await seedSubs(family, BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
 
     await createBorrow(family);
     await settleBackground();
@@ -226,7 +274,7 @@ describe("borrow events — who is notified", () => {
 
   it("hands the delivery to waitUntil rather than awaiting it in the response", async () => {
     const family = await seedFamily();
-    await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+    await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
     const { ctx, waited, settle } = createExecutionCtx();
 
     const res = await app.request(
@@ -258,8 +306,8 @@ describe("borrow events — who is notified", () => {
       const family = await seedFamily();
       const { data } = await createBorrow(family);
       await settleBackground();
-      await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
-      await seedSubs(BORROWER_KEY, [
+      await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+      await seedSubs(family, BORROWER_KEY, [
         pushEntry(fcmEndpoint("borrower-a")),
         pushEntry(fcmEndpoint("borrower-b")),
       ]);
@@ -283,8 +331,8 @@ describe("borrow events — who is notified", () => {
     const family = await seedFamily();
     const { data } = await createBorrow(family);
     await settleBackground();
-    await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
-    await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+    await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+    await seedSubs(family, BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
     calls.length = 0;
 
     const res = await patch(
@@ -306,8 +354,10 @@ describe("borrow events — who is notified", () => {
       const { data } = await createBorrow(family);
       await patch(data.requestId, BorrowStatus.LENT, family.ownerToken);
       await settleBackground();
-      await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
-      await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+      await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+      await seedSubs(family, BORROWER_KEY, [
+        pushEntry(fcmEndpoint("borrower")),
+      ]);
       calls.length = 0;
 
       const res = await patch(data.requestId, BorrowStatus.RETURNED, token);
@@ -322,7 +372,7 @@ describe("borrow events — who is notified", () => {
     const family = await seedFamily();
     const { data } = await createBorrow(family);
     await settleBackground();
-    await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+    await seedSubs(family, BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
     calls.length = 0;
 
     // Only the owner may lend.
@@ -366,8 +416,10 @@ describe("borrow events — the response never depends on push", () => {
       kv = createMockKV();
       respond = () => outcome;
       const family = await seedFamily();
-      await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
-      await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+      await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+      await seedSubs(family, BORROWER_KEY, [
+        pushEntry(fcmEndpoint("borrower")),
+      ]);
 
       const { data: created } = await createBorrow(family);
       const lent = await dataOf(
@@ -404,7 +456,7 @@ describe("borrow events — the response never depends on push", () => {
 describe("borrow events — the write-back on push:", () => {
   it("prunes a subscription answered 410 and keeps the others", async () => {
     const family = await seedFamily();
-    await seedSubs(OWNER_KEY, [
+    await seedSubs(family, OWNER_KEY, [
       pushEntry(fcmEndpoint("gone")),
       pushEntry(fcmEndpoint("live")),
     ]);
@@ -418,7 +470,7 @@ describe("borrow events — the write-back on push:", () => {
 
   it("deletes push: when the only subscription answers 404", async () => {
     const family = await seedFamily();
-    await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("gone"))]);
+    await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("gone"))]);
     respond = () => 404;
 
     await createBorrow(family);
@@ -429,7 +481,7 @@ describe("borrow events — the write-back on push:", () => {
 
   it("does not prune on 403 and writes nothing", async () => {
     const family = await seedFamily();
-    await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+    await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
     respond = () => 403;
     const ops = watchKvOps(kv);
 
@@ -447,8 +499,8 @@ describe("borrow events — the write-back on push:", () => {
       fcmEndpoint("old"),
       new Date(now - 8 * DAY_MS).toISOString(),
     );
-    await seedSubs(OWNER_KEY, [old]);
-    await seedSubs(BORROWER_KEY, [
+    await seedSubs(family, OWNER_KEY, [old]);
+    await seedSubs(family, BORROWER_KEY, [
       pushEntry(fcmEndpoint("fresh"), new Date(now - 6 * DAY_MS).toISOString()),
     ]);
     const { data } = await createBorrow(family);
@@ -473,11 +525,114 @@ describe("borrow events — the write-back on push:", () => {
   });
 });
 
+describe("borrow events — a subscription follows the login that registered it", () => {
+  const PHONE = fcmEndpoint("phone");
+
+  it("stops at a PIN save on another device, and resumes once the device registers with a new login", async () => {
+    const family = await seedFamily();
+    await registerDevice(OWNER, family.ownerToken, PHONE);
+
+    const saved = await dataOf(
+      await send("PUT", `/api/user/${OWNER}/verify`, {
+        body: { method: "pin", secret: "482913" },
+        token: family.ownerToken,
+      }),
+      200,
+    );
+    expect(await tokenOwner(kv, family.ownerToken)).toBeNull();
+    await createBorrow(family);
+    await settleBackground();
+
+    expect(deliveriesTo(PHONE)).toBe(0);
+    expect(await storedEndpoints(OWNER_KEY)).toEqual([PHONE]);
+
+    await registerDevice(OWNER, saved.authToken, PHONE);
+    await createBorrow(family, true, "book-push-2");
+    await settleBackground();
+
+    expect(calls.map((c) => c.url)).toEqual([PHONE]);
+    expect(await typesSentTo(PHONE)).toEqual([{ type: "borrow-request" }]);
+  });
+
+  it("stops for a borrower who left and rejoined, whose old login is gone", async () => {
+    const family = await seedFamily();
+    await registerDevice(BORROWER, family.borrowerToken, PHONE);
+
+    const left = await send(
+      "DELETE",
+      `/api/family/${family.familyId}/member/${BORROWER}`,
+      { token: family.borrowerToken },
+    );
+    expect(left.status).toBe(200);
+    const again = { ...family, borrowerToken: await login(family, BORROWER) };
+    expect(await tokenOwner(kv, family.borrowerToken)).toBeNull();
+    const { data } = await createBorrow(again);
+    const lent = await patch(
+      data.requestId,
+      BorrowStatus.LENT,
+      family.ownerToken,
+    );
+    await settleBackground();
+
+    expect(lent.status).toBe(200);
+    expect(deliveriesTo(PHONE)).toBe(0);
+    expect(await storedEndpoints(BORROWER_KEY)).toEqual([PHONE]);
+  });
+
+  it("stops once five newer logins pushed the registering one off the account's list", async () => {
+    const family = await seedFamily();
+    await registerDevice(OWNER, family.ownerToken, PHONE);
+
+    for (let i = 0; i < 4; i++) await login(family, OWNER);
+    await createBorrow(family);
+    await settleBackground();
+    // Four newer logins still leave it listed: the fifth is what stops it.
+    expect(deliveriesTo(PHONE)).toBe(1);
+
+    await login(family, OWNER);
+    expect(await tokenOwner(kv, family.ownerToken)).toBeNull();
+    await createBorrow(family, true, "book-push-2");
+    await settleBackground();
+
+    expect(deliveriesTo(PHONE)).toBe(1);
+  });
+
+  it("sends once, with the event type, while the registering login is still valid", async () => {
+    const family = await seedFamily();
+    await registerDevice(OWNER, family.ownerToken, PHONE);
+    await registerDevice(BORROWER, family.borrowerToken, fcmEndpoint("tablet"));
+
+    const { data } = await createBorrow(family);
+    await settleBackground();
+    expect(calls.map((c) => c.url)).toEqual([PHONE]);
+    expect(await typesSentTo(PHONE)).toEqual([{ type: "borrow-request" }]);
+
+    await patch(data.requestId, BorrowStatus.LENT, family.ownerToken);
+    await settleBackground();
+    expect(calls.map((c) => c.url)).toEqual([PHONE, fcmEndpoint("tablet")]);
+    expect(await typesSentTo(fcmEndpoint("tablet"))).toEqual([
+      { type: "borrow-lent" },
+    ]);
+  });
+
+  it("stops when the operator deletes the login's token: key by hand", async () => {
+    const family = await seedFamily();
+    await registerDevice(OWNER, family.ownerToken, PHONE);
+    await kv.delete(await authTokenKey(family.ownerToken));
+
+    await createBorrow(family);
+    await settleBackground();
+
+    expect(calls).toEqual([]);
+    expect(await storedEndpoints(OWNER_KEY)).toEqual([PHONE]);
+  });
+});
+
 describe("borrow events — push off and the logs", () => {
   it("without VAPID keys, touches no push: key and sends nothing on create or PATCH", async () => {
     const family = await seedFamily(false);
-    await seedSubs(OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
-    await seedSubs(BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
+    await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
+    await seedSubs(family, BORROWER_KEY, [pushEntry(fcmEndpoint("borrower"))]);
     const ops = watchKvOps(kv);
 
     const { data } = await createBorrow(family, false);
@@ -494,7 +649,7 @@ describe("borrow events — push off and the logs", () => {
   it("logs failures with hosts and counts only — never an endpoint, never an id", async () => {
     const family = await seedFamily();
     const apple = "https://web.push.apple.com/secret-device-path";
-    await seedSubs(OWNER_KEY, [
+    await seedSubs(family, OWNER_KEY, [
       pushEntry(fcmEndpoint("secret-device")),
       pushEntry(apple),
     ]);

@@ -51,7 +51,15 @@ export function fcmEndpoint(n: number | string): string {
   return `https://fcm.googleapis.com/fcm/send/device-${n}`;
 }
 
-/** A stored `push:` entry with valid keys; `refreshedAt` / `createdAt` default to `at` (now). */
+/** The `tokenHash` {@link pushEntry} gives an entry by default: well-formed, and the hash of no real token. */
+export const PUSH_TOKEN_HASH = "ab".repeat(32);
+
+/**
+ * A stored `push:` entry with valid keys; `refreshedAt` / `createdAt` default to
+ * `at` (now). Nothing is delivered to it until `token:{tokenHash}` exists and
+ * names the notified user. One hash belongs to one user, so a suite with two
+ * users overrides `tokenHash` per user instead of sharing the default.
+ */
 export function pushEntry(
   endpoint: string,
   at: string = new Date().toISOString(),
@@ -61,6 +69,7 @@ export function pushEntry(
     endpoint,
     p256dh: RFC8291.uaPublic,
     auth: RFC8291.authSecret,
+    tokenHash: PUSH_TOKEN_HASH,
     createdAt: at,
     refreshedAt: at,
     ...overrides,

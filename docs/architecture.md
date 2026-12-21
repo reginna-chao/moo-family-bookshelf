@@ -255,7 +255,9 @@ Extension 的書單同步（讀取 → 合併 → 整份 PUT）會帶上它讀�
 
 PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三個 VAPID secret（`VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`，`worker/DEPLOY.md` → 借閱通知（選用））時存在：`getVapidConfig`（`worker/src/utils/env.ts`）要求三者都不是空白、公鑰解碼後 65 bytes 且首 byte 為 `0x04`（未壓縮的 P-256 點）、私鑰 32 bytes，否則回 `null`；兩把金鑰接受帶 `=` padding 或標準 base64（`+`、`/`）的貼法，回傳時一律轉成無 padding 的 base64url（PWA 只收這種格式）。回 `null` 時 `GET`／`PUT` 回 `404 PUSH_NOT_CONFIGURED`，借閱事件不做任何 KV 操作。
 
-**資料流**：建立借閱（`POST /api/family/:id/borrow`）成功寫入之後通知書主（`borrow-request`），`PATCH /api/borrow/:requestId` 改成 `LENT`／`REJECTED` 寫入之後通知申請人（`borrow-lent`／`borrow-rejected`），`CANCELLED`、`RETURNED` 不通知。推播一律從 Worker 送出，所以 Extension 送出的申請也會通知書主的 PWA。兩個 handler 在寫入之後把 `notifyBorrowEvent`（`worker/src/services/borrowNotify.ts`）交給 `runInBackground`（`worker/src/utils/background.ts`，有 `ExecutionContext` 時用 `waitUntil`；Hono 4.13 的 `c.executionCtx` 沒有 context 時會丟例外，這時改為不掛 `waitUntil`、讓工作自己跑完），回應內容與狀態碼完全不變，推播成功與否都不影響它。`notifyBorrowEvent` 讀一次 `push:{userId}`，沒有訂閱就結束；有的話對每筆訂閱各自加密、各送一次 POST（`Promise.allSettled`），之後最多寫回一次，它從不 reject。
+**資料流**：建立借閱（`POST /api/family/:id/borrow`）成功寫入之後通知書主（`borrow-request`），`PATCH /api/borrow/:requestId` 改成 `LENT`／`REJECTED` 寫入之後通知申請人（`borrow-lent`／`borrow-rejected`），`CANCELLED`、`RETURNED` 不通知。推播一律從 Worker 送出，所以 Extension 送出的申請也會通知書主的 PWA。兩個 handler 在寫入之後把 `notifyBorrowEvent`（`worker/src/services/borrowNotify.ts`）交給 `runInBackground`（`worker/src/utils/background.ts`，有 `ExecutionContext` 時用 `waitUntil`；Hono 4.13 的 `c.executionCtx` 沒有 context 時會丟例外，這時改為不掛 `waitUntil`、讓工作自己跑完），回應內容與狀態碼完全不變，推播成功與否都不影響它。`notifyBorrowEvent` 讀一次 `push:{userId}`，沒有訂閱就結束；有的話先確認每筆訂閱的登入還有效（見下方「訂閱跟著登入」），再對有效的那幾筆各自加密、各送一次 POST（`Promise.allSettled`），之後最多寫回一次，它從不 reject。
+
+**訂閱跟著登入（#514）**：每筆訂閱記著登記它的那次登入 `tokenHash`（`PUT` 出示的 token 的 `hashAuthToken`，與 `token:{hash}` 的 key、`auth:{userId}` 清單裡的 `hash` 是同一個值，不回傳、不寫進 log）。送出前由 `liveSubscriptions`（`worker/src/services/borrowNotify.ts`）對每個不重複的 `tokenHash` 讀一次 `token:{tokenHash}`，存在而且 `userId` 是通知對象才送。這和 `authMiddleware` 判斷登入有效的依據相同，所以更換 PIN／圖形、離開或被移出家庭、登入數超過上限被擠掉、管理者手動刪除 `token:`，都不必另外清除訂閱。登入失效的訂閱只是跳過，不刪除也不更新 `refreshedAt`：KV 讀取最長可能落後約 60 秒，讀不到就刪會誤刪剛換好登入的裝置。全部失效時不送也不寫。`token:` 讀取失敗時整次通知放棄，記 `PUSH_NOTIFY_FAILED`，什麼都不送、不寫。
 
 **送出的內容只有事件類型**：明文是 `{"type":"borrow-request"}` 這類 JSON，不帶書名、家人名稱或任何 id；通知文案由 PWA 的 `sw.js` 依 `type` 決定，認不得的 `type` 顯示一般文案。加密是 RFC 8291 的 `aes128gcm`（`worker/src/services/webPush/encrypt.ts`：單一 record、`rs` 4096、明文後接 `0x02`、86 bytes 的 header），VAPID 是 RFC 8292 的 ES256 JWT（`vapid.ts`：`aud` = 推播服務的 origin、`exp` = 12 小時後、`sub` = `VAPID_SUBJECT`，`Authorization: vapid t=…, k=…`），全部用 Web Crypto，沒有新增依賴；加密以 RFC 8291 附錄 A 的範例逐 byte 驗證。一次通知對同一個推播服務 origin 只簽一次 JWT。送出時的 header：`TTL: 86400`、`Urgency: normal`、5 秒逾時（`send.ts`）。
 
@@ -264,10 +266,12 @@ PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三�
 **三條路由**（`worker/src/routes/userPush.ts`）：
 
 - `GET /api/user/:id/push`：格式檢查（`400 INVALID_USER_ID`）→ `401 UNAUTHORIZED` → 不是本人 `403 FORBIDDEN` → 沒有設定 `404 PUSH_NOT_CONFIGURED` → `200 { vapidPublicKey }`。不讀 KV、不回傳任何 endpoint，沒有每人次數上限。比這個功能舊的 Worker 回 `404 NOT_FOUND`，PWA 兩者都當成「沒有設定」，不顯示開關。
-- `PUT /api/user/:id/push`：body 是瀏覽器 `PushSubscription` 的 `{ endpoint, keys: { p256dh, auth } }`。順序：格式 → `401` → `403` → `404 PUSH_NOT_CONFIGURED`（不碰 I/O，排在扣次之前，沒有設定的伺服器不會花掉任何人的次數）→ 每帳號每小時 10 次（scope `push-subscription`，與 `remove` 共用，以呼叫者計次，符合 Inv-6；在解析 body 之前扣）→ `400 INVALID_JSON` → `400 INVALID_PAYLOAD`（不是物件）→ `400 INVALID_FIELDS`（endpoint 不是 1–2048 字元的字串、`keys` 不是物件、`p256dh` 不是 65 bytes 且首 byte `0x04`、`auth` 不是 16 bytes）／`400 INVALID_PUSH_ENDPOINT`（endpoint 不符合上面的白名單規則）→ 讀 `push:{id}` → 同一個 endpoint 換上新的 keys 並把 `refreshedAt` 設為現在（`createdAt` 保留），否則新增 → 超過 10 筆時丟掉 `refreshedAt` 最舊的 → 寫入 → `200 { registered: 1 }`。
+- `PUT /api/user/:id/push`：body 是瀏覽器 `PushSubscription` 的 `{ endpoint, keys: { p256dh, auth } }`。順序：格式 → `401` → `403` → `404 PUSH_NOT_CONFIGURED`（不碰 I/O，排在扣次之前，沒有設定的伺服器不會花掉任何人的次數）→ 每帳號每小時 10 次（scope `push-subscription`，與 `remove` 共用，以呼叫者計次，符合 Inv-6；在解析 body 之前扣）→ `400 INVALID_JSON` → `400 INVALID_PAYLOAD`（不是物件）→ `400 INVALID_FIELDS`（endpoint 不是 1–2048 字元的字串、`keys` 不是物件、`p256dh` 不是 65 bytes 且首 byte `0x04`、`auth` 不是 16 bytes）／`400 INVALID_PUSH_ENDPOINT`（endpoint 不符合上面的白名單規則）→ 算出這次請求出示的 token 的雜湊 `tokenHash`（body 裡若有這個欄位一律忽略）→ 讀 `push:{id}` → 同一個 endpoint 換上新的 keys 與 `tokenHash`，並把 `refreshedAt` 設為現在（`createdAt` 保留），否則新增 → 超過 10 筆時丟掉 `refreshedAt` 最舊的 → 寫入 → `200 { registered: 1 }`。
 - `POST /api/user/:id/push/remove`：body `{ endpoint }`，endpoint 不放進網址，免得出現在任何記錄網址的地方。順序：格式 → `401` → `403` → 同一個每小時 10 次 → `400 INVALID_JSON`／`INVALID_PAYLOAD`／`INVALID_FIELDS`（endpoint 不是 1–2048 字元的字串）→ 讀 → 有這一筆才寫 → `200 { removed: 1 }`，沒有這一筆也回同樣內容。沒有設定 VAPID 時照樣執行。
 
-**`push:{userId}` 的讀寫**（`worker/src/kv/pushSubscriptions.ts`）：以文字讀出再逐筆重建，紀錄壞掉或 `subscriptions` 不是陣列都當成空的；單一筆欄位缺漏或型別不對只丟那一筆，`refreshedAt` 早於 30 天前的也丟掉。每次寫入都帶 `expirationTtl` 30 天，清單變成空的時改成刪除 key，所以一個帳號的所有裝置 30 天都沒有更新，整個 key 自己到期。`refreshedAt` 在三個時候更新：裝置重新登記（PWA 每次開啟時比對，最多每 7 天一次 `PUT`）、送出成功而且那筆已超過 7 天沒更新（併入通知的寫回，讓很久沒打開 PWA 的書主不會到期）、以及第一次登記。
+**`push:{userId}` 的讀寫**（`worker/src/kv/pushSubscriptions.ts`）：以文字讀出再逐筆重建，紀錄壞掉或 `subscriptions` 不是陣列都當成空的；單一筆欄位缺漏或型別不對只丟那一筆（`tokenHash` 缺少或不是 64 位小寫 hex 也算），`refreshedAt` 早於 30 天前的也丟掉。每次寫入都帶 `expirationTtl` 30 天，清單變成空的時改成刪除 key，所以一個帳號的所有裝置 30 天都沒有更新，整個 key 自己到期。`refreshedAt` 在三個時候更新：裝置重新登記、送出成功而且那筆已超過 7 天沒更新（併入通知的寫回，讓持續收到通知的裝置不會因為滿 30 天而到期；登入失效後不再送出，也就不再更新）、以及第一次登記。
+
+**PWA 何時重新登記**（`pwa/src/hooks/usePushResync.ts`）：每次開啟時，以及登入換成新的 token 時，比對本機標記（`pwa/src/utils/pushMarker.ts`）。標記記著登記的時間與 `tokenTag`（登記時所用 token 的前 16 個字元）。endpoint 相同、標記未滿 7 天、`tokenTag` 也和目前的登入相同才跳過，否則 `PUT` 一次。所以在 PWA 裡更換 PIN、背景復原加入或續期拿到新 token 時，會立刻用新的登入重新登記。伺服器記的是最後一次 `PUT` 的登入，所以送出前會先等同一個分頁裡還在進行的登記（前一次重新同步或開啟通知送出的 `PUT`）結束，最多等 10 秒，再確認登入與標記都沒變、也沒有移除在進行才送；超過 10 秒這次就不登記。剛開啟通知時寫的標記沒有 `tokenTag`，當作不知道是哪個登入，下一次開啟 PWA 會多登記一次。使用者登出或被登出時，標記會清掉、訂閱也會取消，重新登入後要自己再打開開關。
 
 **通知的寫回**：以同一次讀到的紀錄為基礎，推播服務回 404／410 的那幾筆刪掉，送出成功且 `refreshedAt` 超過 7 天的那幾筆更新為現在，兩者都沒有就不寫。401／403 和其他錯誤都算失敗、不刪：它們多半表示我們自己的金鑰設定有問題（例如換過金鑰），不能因此一次刪光所有訂閱。有失敗時記一行 `PUSH_NOTIFY_PARTIAL_FAILURE`，只有失敗數量與推播服務的主機名稱；其他例外記 `PUSH_NOTIFY_FAILED`，`runInBackground` 收到 reject 時記 `PUSH_BACKGROUND_TASK_FAILED`，錯誤一律經過 `summarizeErrorForLog`（#480）。endpoint 是可以直接對那台裝置發送推播的網址，任何 log 都不寫它的全文（#357）。
 
@@ -276,26 +280,34 @@ PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三�
 **成本（估算）**：
 
 - 開或關一次通知：4 次 KV 讀（`token:`、刪除標記、限流計數、`push:`）與 2 次 KV 寫（限流計數、`push:`）；先呼叫 `GET /push` 時再多 1 次讀（`token:`）。
-- 開著通知的裝置每次開啟 PWA 多一次 `GET /push`（1 次讀），每台裝置每週最多一次 `PUT`。沒有開通知的裝置不多花任何操作。
-- 每次借閱事件：1 次 KV 讀，加上 N 次對推播服務的請求（N ≤ 10；免費方案每次呼叫的對外請求上限 50），每個 origin 1 次簽章、N 次加密；有 404／410 或需要更新到期時間時再 1 次 KV 寫（後者每人每週最多 1 次）。對象沒有開通知時只有那 1 次讀。
-- 反覆建立又取消申請：建立借閱每分鐘 10 次，書主每小時最多約 600 次背景 KV 讀與 600 × N 次對外請求，寫入仍是每週最多 1 次。
+- 開著通知的裝置每次開啟 PWA 多一次 `GET /push`（1 次讀），每台裝置每週最多一次 `PUT`；換到新的登入、以及剛開啟通知後的下一次開啟，各再多一次。沒有開通知的裝置不多花任何操作。
+- 每次借閱事件：1 次 KV 讀，有訂閱時每個不重複的登入再讀 1 次 `token:`（通常 1～2 次，最多 10 次），加上 N 次對推播服務的請求（N = 登入有效的訂閱數，≤ 10；免費方案每次呼叫的對外請求上限 50），每個 origin 1 次簽章、N 次加密；有 404／410 或需要更新到期時間時再 1 次 KV 寫（後者每台裝置每週最多 1 次）。對象沒有開通知時只有那 1 次讀。
+- 反覆建立又取消申請：建立借閱每分鐘 10 次，書主每小時最多約 600 次事件，背景 KV 讀最多 600 × 11 次、對外請求 600 × N 次，寫入不會跟著增加（更新到期時間仍是每台裝置每週最多 1 次）。
 - 同一人一直切換開關：每小時 10 次 × 2 寫，每天最多 480 次寫入。
 - 沒有設定 VAPID 的伺服器：0 次額外操作。沒有輪詢、沒有排程。
 - CPU：免費方案每個 HTTP 請求 10 ms CPU（[Cloudflare Limits](https://developers.cloudflare.com/workers/platform/limits/)），等待 fetch 與 KV 不算；`waitUntil` 裡的工作是否計入同一份額度，文件沒有明寫（未驗證）。判準是 dev Worker 儀表板上一次借閱建立請求（書主有 1–2 個訂閱）的 CPU time，尚未實測。
 
 **已接受的殘餘風險**：
 
-- 通知的寫回用的是送出前讀到的紀錄：使用者剛關掉通知時，寫回可能把那一筆加回去。那台裝置已經取消訂閱，下一次送出回 410 就會刪掉。
+- 通知的寫回用的是送出前讀到的紀錄：使用者剛關掉通知時，寫回可能把那一筆加回去。那台裝置已經取消訂閱，下一次送出回 410 就會刪掉。這裡和以下各條說的「下次送出回 410 刪除」，前提都是登記它的登入還有效；登入失效後不再送出，那一筆要等 30 天到期。
 - 同一個 KV key 每秒只能寫一次：通知寫回後，或關掉通知後 1 秒內又打開時，`PUT`／`remove` 可能回 500。開啟時畫面顯示開啟失敗，關閉時不提示（本機已經取消訂閱，那個位址也已失效）。
-- `push:{userId}` 沒有 compare-and-set：兩台裝置同時登記，或修剪寫回蓋掉剛登記的那一筆時，被蓋掉的裝置最長 7 天收不到通知，PWA 的開啟時比對會自己補回。
-- 同一台裝置關掉通知後馬上又打開：打開時會先等關閉時送出的移除請求完成才登記，但最多只等 10 秒，而且只等同一個分頁最後送出的那一筆。移除超過 10 秒還沒完成，或是在另一個分頁關掉時，移除仍可能比登記晚寫入而把它刪掉：開關顯示開啟，伺服器上卻沒有這台裝置，最長 7 天收不到通知，之後 PWA 的開啟時比對會自己補回。
+- `push:{userId}` 沒有 compare-and-set：兩台裝置同時登記、另一台裝置的 `PUT` 或 `remove` 讀到舊的紀錄（約 60 秒內）、或通知的寫回蓋掉剛完成的登記時，後寫的蓋掉先寫的。被蓋掉的那一筆不見了，或回到已失效的舊 `tokenHash`，整台裝置就收不到通知，直到標記滿 7 天後的下一次開啟 PWA 才自己補回（剛開啟通知的裝置是下一次開啟）；一直不開就一直收不到。通知的寫回只在有 404／410，或某台裝置超過 7 天沒更新時發生（後者每台裝置每週最多 1 次），寫回前再讀一次也擋不住，因為同一個節點的讀取也會快取。
+- 同一台裝置關掉通知後馬上又打開：打開時會先等關閉時送出的移除請求完成才登記，但最多只等 10 秒，而且只等同一個分頁最後送出的那一筆。移除超過 10 秒還沒完成，或是在另一個分頁關掉時，移除仍可能比登記晚寫入而把它刪掉：開關顯示開啟，伺服器上卻沒有這台裝置，要到下一次開啟 PWA 時才會補登記。
 - 關閉通知最多等 10 秒，從按下開關開始算，包括查出這台裝置訂閱的時間。10 秒內連訂閱都還沒查到時，什麼都不送出，之後才回來的結果也不理會；查到了但瀏覽器和伺服器都還沒回應時，畫面顯示關閉失敗、開關維持開啟，之後才完成的那一邊不會更新畫面。兩種情況再按一次關閉就能完成。
 - 同一個 Email 改登另一台伺服器後，仍連著舊伺服器的分頁按通知開關不會做任何事（帳號與伺服器都要相同才算同一個登入，`pwa/src/hooks/pushSession.ts`）。本機標記也記下是向哪台伺服器登記的（`pwa/src/utils/pushMarker.ts`），讀到別台伺服器或舊格式的標記都當作沒有，這台裝置的訂閱會被取消，要重新打開開關。
 - 修剪寫回與帳號刪除同時發生時，可能在帳號刪除之後留下 `push:{userId}`。裡面只有裝置的推播位址與金鑰，沒有書單或家庭資料；刪除標記還在時掃除的 `wipeAccountData` 會清掉它，用同一個 Email 重新建立帳號時放行前的清理也會，另外 30 天也會到期。
 - 同一位家人反覆建立又取消申請，書主會一直收到通知：受建立借閱每分鐘 10 次與每人未處理申請上限限制，同一類通知以 `tag` 互相取代，只留一則。
-- 被撤銷登入的裝置仍保有訂閱：通知內容只有事件類型。送出成功會順便更新超過 7 天的 `refreshedAt`，所以只要那台裝置的瀏覽器沒有取消訂閱、而且 30 天內至少成功收到一次通知，這一筆就不會到期；直到推播服務回 404／410，或連續 30 天沒有一次送出成功。帳號擁有者沒有辦法從別的裝置列出或移除它（`remove` 要知道 endpoint），只有刪除帳號會清掉。正常登出時 PWA 會先取消這台裝置的訂閱，下一次送出就會回 410 而刪除；這條殘餘只在取消失敗，或裝置在登入被撤銷之後再也沒有開啟 PWA（例如遺失的手機）時出現。
-- 開啟通知與啟動時的重新同步（`usePushResync`）在同一瞬間交錯時：訂閱剛建立、標記還沒寫入的幾個 microtask 之間，重新同步可能把新訂閱當成別人的而取消，或清掉剛寫的標記。結果只是這次開啟被還原、伺服器留下一筆失效位址（下次送出回 410 刪除），不會跨帳號；兩邊之間沒有共用鎖，所以不處理。重新同步在查到訂閱後、讀到公鑰後、登記完成後都會再確認登入沒變（同一帳號、同一台伺服器），所以舊分頁不會取消或改寫另一台伺服器的通知。
-- 關閉通知與重新同步的登記交錯：同一個分頁裡，關閉會立刻取消瀏覽器的訂閱，但伺服器的移除要等這個分頁還在進行的登記（`pwa/src/utils/pendingPushRegistration.ts`）都結束才送出；反過來，有移除還在進行時，重新同步不登記也不寫標記。所以同一個分頁裡伺服器最後收到的一定是移除。剩下三種情況：
+- 訂閱跟著登入（#514）留下的殘餘：
+  - 撤銷登入後約 60 秒內，還讀到舊 `token:` 的節點仍可能把通知送到那台裝置，內容只有事件類型。例外：撤銷進行中，若剛好有一次續期落在還沒更新的節點，那次登入會被寫回，通知也會繼續送，直到它到期或再撤銷一次（〈PWA 登入驗證機制〉的已接受殘餘風險；同一次登入對其他 API 也仍然有效）。
+  - 換到新的登入後約 60 秒內，讀到舊 `push:`（舊的 `tokenHash`）或還讀不到新 `token:` 的節點會漏送，之後自己恢復，因為失效的訂閱只跳過、不刪除。
+  - PWA 登出不會撤銷伺服器上的登入。登出時瀏覽器又取消訂閱失敗的話，那台裝置會繼續收到通知，直到那次登入到期（最長約 90 天）；更換 PIN／圖形會撤銷它，約 60 秒內停止（例外同本清單第一條）。帳號擁有者沒有辦法從別的裝置列出或移除單一筆訂閱（`remove` 要知道 endpoint）。
+  - 很久沒開 PWA 的裝置會停收。訂閱連續 30 天沒有更新就到期（送出成功也算更新，但只在那一筆已超過 7 天沒更新時），下次開啟 PWA 會自動重新登記。一直收到通知、訂閱沒有到期時，才看登入：登入只在開啟 PWA、而且剩不到 30 天時才續期，所以從最後一次開啟算起最長約 90 天。有 PIN／圖形或沒設驗證的帳號，登入從建立起最多 180 天，接近上限時更短；`code` 帳號沒有這個上限。沒設驗證的帳號下次開啟 PWA 時會在背景換到新的登入並重新登記；被登出的要重新登入並再打開開關。
+  - 登入失效的訂閱不會因為 404／410 被刪除，最長佔著名額 30 天；帳號滿 10 筆時，可能先擠掉較久沒更新的有效裝置。
+  - 登記還在進行時換了登入：同一個分頁裡，重新同步會等它結束才用新的登入登記。等超過 10 秒，或緊接著送出的這次碰到同一個 KV key 每秒只能寫一次而回 500 時，這次就沒有登記成功，下一次開啟 PWA 時再補；在那之前，舊登入若已失效就收不到通知。
+  - 兩個分頁同時登記同一筆訂閱：追蹤只在各自的分頁裡，兩次 `PUT` 仍可能同時進行。開啟通知的那次失敗、另一個分頁的重新同步又已經改寫標記時，畫面顯示開啟失敗，裝置其實已登記，重新進入設定頁後開關會顯示開啟。用舊登入送出的那次最後寫入時，結果和上面「沒有 compare-and-set」那一條相同。
+- 開啟通知與啟動時的重新同步（`usePushResync`）在同一瞬間交錯時：訂閱剛建立、標記還沒寫入的幾個 microtask 之間，重新同步可能把新訂閱當成別人的而取消，或清掉剛寫的標記。結果只是這次開啟被還原、伺服器留下一筆失效位址（下次送出回 410 刪除），不會跨帳號；兩邊之間沒有共用鎖，所以不處理。重新同步在查到訂閱後、讀到公鑰後、等完其他登記後、登記完成後都會再確認登入沒變（同一帳號、同一台伺服器），所以舊分頁不會取消或改寫另一台伺服器的通知。
+- 關閉通知與登記交錯：同一個分頁裡，關閉會立刻取消瀏覽器的訂閱，但伺服器的移除要等這個分頁還在進行的登記（重新同步或開啟通知送出的 `PUT`，`pwa/src/utils/pendingPushRegistration.ts`）都結束才送出；反過來，有移除還在進行時，重新同步不登記也不寫標記。所以同一個分頁裡，已經送出的登記都會排在移除之前。剩下五種情況：
+  - 開啟通知還沒送出 `PUT`（還在等 service worker、查詢或建立訂閱）時離開設定頁，再進來按開關：那次開啟還沒列入追蹤，後面的操作不會等它。後面按的是關閉時，它之後仍會完成登記，通知會是開啟的；後面又按了一次開啟時，兩次的結果可能不同，畫面顯示的不一定是實際狀態。重新進入設定頁就會顯示實際狀態，可以再切換一次。
   - 登記與移除分別在兩個分頁：追蹤只在各自的分頁裡，另一個分頁的登記仍可能比移除晚落地，或它剛換上的訂閱不是這次移除的那一筆。只有瀏覽器同時取消訂閱失敗時，這台裝置才會繼續收到通知；下次開啟 PWA 時，重新同步看到沒有標記的訂閱會把它取消。
   - 緊接在登記之後送出的移除，可能碰上同一個 KV key 每秒只能寫一次而失敗；瀏覽器取消也失敗時，畫面顯示關閉失敗、開關維持開啟，再按一次就好。等登記超過按下後 10 秒時，移除不送出，結果同樣只看瀏覽器有沒有取消成功。
   - 瀏覽器查詢訂閱本身失敗時，關閉只能移除標記裡的位址，也不會取消瀏覽器的訂閱；若同時有重新同步正在登記新位址，新位址會留在伺服器與裝置上。下次開啟 PWA 時開關會顯示開啟，再關一次就好。
@@ -309,20 +321,20 @@ PWA 設定頁的「借閱通知」開關。整個功能只在 Worker 設了三�
 - **職責**：儲存資料（明文 JSON）
 - **Key 設計**：
 
-| Key Pattern                     | Value                                                                     | 說明                                                                                                                                                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user:{user_id}`                | 個人書單 + 開放設定（JSON）                                               | 歸屬個人，不隨家庭變動                                                                                                                                                                                         |
-| `newbookdefault:{user_id}`      | 「新書預設開放」設定（`{ newBookDefaultShared: 0 \| 1 }`）                | 歸屬個人、不隨家庭變動（#238）；只有 `PUT /api/user/:id/new-book-default` 會寫，`GET /api/user/:id/books` 讀取時合併回傳，帳號刪除時一併刪除                                                                   |
-| `settings:{user_id}`            | 跟著帳號的四項設定（JSON，每個欄位可省略）                                | 歸屬個人、不隨家庭變動（#460）；只有 `PATCH /api/user/:id/settings` 會寫，沒有 TTL，帳號刪除時一併刪除，每日備份涵蓋；欄位見〈個人開放設定 API〉                                                               |
-| `push:{user_id}`                | `{ subscriptions: [{ endpoint, p256dh, auth, createdAt, refreshedAt }] }` | 借閱通知的瀏覽器推播訂閱，每個帳號最多 10 筆；寫入者：`PUT`／`POST .../push/remove`、借閱通知的修剪寫回、帳號刪除；每次寫入都帶 30 天 `expirationTtl`；不備份；見〈借閱推播通知〉                              |
-| `family:{family_id}`            | `{ owner_id, members[], max_members, created_at }`                        | 記錄家庭組成 + 管理者                                                                                                                                                                                          |
-| `member:{user_id}`              | 所屬 family_id                                                            | 反向查詢用                                                                                                                                                                                                     |
-| `publicshelves:{user_id}`       | `{ shelves: PublicShelf[] }`                                              | 公開書櫃清單（現行連結的唯一來源；僅公開書櫃的四個寫入端點會寫入）                                                                                                                                             |
-| `public:{share_token}`          | `{ userId, shelfId, title, books[], createdAt, expiresAt }`               | 公開書櫃明文快照（v1.2.0）                                                                                                                                                                                     |
-| `verify:{user_id}`              | `{ method, hash, salt, prompted, secretUpdatedAt?, version?, pepperId? }` | PWA 登入驗證設定（`secretUpdatedAt` 為驗證方式／密鑰最後變更時間，epoch 毫秒；`version` 缺或 1 為 SHA-256 雜湊、2 為以 pepper 為金鑰的 HMAC，`pepperId` 為該 pepper 的指紋，見「PWA 登入驗證機制」→ 安全措施） |
-| `verifyfail:{user_id}:{caller}` | `{ failCount, lockedUntil, startedAt? }`                                  | 依「來源 + 目標帳號」計算的驗證失敗次數，目前密鑰確認的 `caller` 另帶 token（TTL 900 秒）；`startedAt` 為該次失敗連續累計的起始時間（epoch 毫秒）                                                              |
-| `otp:{user_id}`                 | `{ code, createdAt }`                                                     | 一次性驗證碼（TTL 5 分鐘）                                                                                                                                                                                     |
-| `kicked:{family_id}:{user_id}`  | `{ removedAt, removedBy }`                                                | Owner 移除成員時寫入的墓碑（TTL 6 小時）；存續期間 join 一律拒絕該 userId（`403 MEMBER_REMOVED`）。僅 key 的存在與否有語意，欄位為診斷用；Owner 可經 `DELETE /api/family/:id/kicked/:uid` 提前刪除             |
+| Key Pattern                     | Value                                                                                | 說明                                                                                                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user:{user_id}`                | 個人書單 + 開放設定（JSON）                                                          | 歸屬個人，不隨家庭變動                                                                                                                                                                                         |
+| `newbookdefault:{user_id}`      | 「新書預設開放」設定（`{ newBookDefaultShared: 0 \| 1 }`）                           | 歸屬個人、不隨家庭變動（#238）；只有 `PUT /api/user/:id/new-book-default` 會寫，`GET /api/user/:id/books` 讀取時合併回傳，帳號刪除時一併刪除                                                                   |
+| `settings:{user_id}`            | 跟著帳號的四項設定（JSON，每個欄位可省略）                                           | 歸屬個人、不隨家庭變動（#460）；只有 `PATCH /api/user/:id/settings` 會寫，沒有 TTL，帳號刪除時一併刪除，每日備份涵蓋；欄位見〈個人開放設定 API〉                                                               |
+| `push:{user_id}`                | `{ subscriptions: [{ endpoint, p256dh, auth, tokenHash, createdAt, refreshedAt }] }` | 借閱通知的瀏覽器推播訂閱，每個帳號最多 10 筆，`tokenHash` 是登記它的登入；寫入者：`PUT`／`POST .../push/remove`、借閱通知的修剪寫回、帳號刪除；每次寫入都帶 30 天 `expirationTtl`；不備份；見〈借閱推播通知〉  |
+| `family:{family_id}`            | `{ owner_id, members[], max_members, created_at }`                                   | 記錄家庭組成 + 管理者                                                                                                                                                                                          |
+| `member:{user_id}`              | 所屬 family_id                                                                       | 反向查詢用                                                                                                                                                                                                     |
+| `publicshelves:{user_id}`       | `{ shelves: PublicShelf[] }`                                                         | 公開書櫃清單（現行連結的唯一來源；僅公開書櫃的四個寫入端點會寫入）                                                                                                                                             |
+| `public:{share_token}`          | `{ userId, shelfId, title, books[], createdAt, expiresAt }`                          | 公開書櫃明文快照（v1.2.0）                                                                                                                                                                                     |
+| `verify:{user_id}`              | `{ method, hash, salt, prompted, secretUpdatedAt?, version?, pepperId? }`            | PWA 登入驗證設定（`secretUpdatedAt` 為驗證方式／密鑰最後變更時間，epoch 毫秒；`version` 缺或 1 為 SHA-256 雜湊、2 為以 pepper 為金鑰的 HMAC，`pepperId` 為該 pepper 的指紋，見「PWA 登入驗證機制」→ 安全措施） |
+| `verifyfail:{user_id}:{caller}` | `{ failCount, lockedUntil, startedAt? }`                                             | 依「來源 + 目標帳號」計算的驗證失敗次數，目前密鑰確認的 `caller` 另帶 token（TTL 900 秒）；`startedAt` 為該次失敗連續累計的起始時間（epoch 毫秒）                                                              |
+| `otp:{user_id}`                 | `{ code, createdAt }`                                                                | 一次性驗證碼（TTL 5 分鐘）                                                                                                                                                                                     |
+| `kicked:{family_id}:{user_id}`  | `{ removedAt, removedBy }`                                                           | Owner 移除成員時寫入的墓碑（TTL 6 小時）；存續期間 join 一律拒絕該 userId（`403 MEMBER_REMOVED`）。僅 key 的存在與否有語意，欄位為診斷用；Owner 可經 `DELETE /api/family/:id/kicked/:uid` 提前刪除             |
 
 - **TTL**：個人開放設定不設過期（持久化）；家庭群組可設定過期時間；公開書櫃依使用者設定（7/30/60/90 天或永久）
 - **家庭人數上限**：`max_members` 預設為 2（配合讀墨官方限制）
@@ -604,7 +616,7 @@ moo-{family_id_short}@{api_host_encoded}
 
 `worker/src/middleware/kvOpCounting.ts` 為每個 `/api/*` 請求輸出一行結構化 log：`{ event: "kv_ops", method, route, status, reads, writes, deletes, lists }`。計數方式是把 `c.env.KV` 換成一層純轉發的 Proxy——只累加 `get` / `getWithMetadata`（reads）、`put`（writes）、`delete`（deletes）、`list`（lists；Cloudflare 把 list 另列一類計費，#431 起撤銷全部會在請求路徑上呼叫它，見「PWA 登入驗證機制」），不快取、不合併、不改變任何呼叫語意。它註冊在 `/api/*` 上，且刻意排在 `rateLimit`、`authMiddleware` **之前**，因此兩道限流計數器**仍走 KV 的部分**、以及 auth token 的 get，都與 handler 自身的操作記在同一行——那份固定成本正是需要被看見的部分。（每分鐘的限制改用原生 Rate Limiting binding 之後已不再產生 KV 操作，剩下的只有每小時的 per-userId scope，以及自建者未設定 binding 時的退回路徑。）
 
-盲點：`kv_ops` 行在中介層的 `finally` 印出，也就是 handler 回應之後、`waitUntil` 裡的背景工作完成之前。借閱通知（〈借閱推播通知〉）在建立借閱與 `PATCH` 成借出／拒絕之後交給 `waitUntil`，它讀 `push:{userId}` 的 1 次與可能的 1 次寫回都不在那一行裡，所以這兩條路由的 `kv_ops` 少算了這部分；Worker 沒有設定 VAPID 金鑰時它不做任何 KV 操作，數字與以前相同。要量這部分只能在測試裡用 `watchKvOps` 等背景工作完成後計數，或看 Cloudflare 的 KV analytics 總量。
+盲點：`kv_ops` 行在中介層的 `finally` 印出，也就是 handler 回應之後、`waitUntil` 裡的背景工作完成之前。借閱通知（〈借閱推播通知〉）在建立借閱與 `PATCH` 成借出／拒絕之後交給 `waitUntil`，它讀 `push:{userId}` 的 1 次、有訂閱時每個不重複的登入讀 `token:{tokenHash}` 各 1 次，與可能的 1 次寫回都不在那一行裡，所以這兩條路由的 `kv_ops` 少算了這部分；Worker 沒有設定 VAPID 金鑰時它不做任何 KV 操作，數字與以前相同。要量這部分只能在測試裡用 `watchKvOps` 等背景工作完成後計數，或看 Cloudflare 的 KV analytics 總量。
 
 `route` 取 `routePath(c, -1)`，也就是實際命中的**路由樣式**（未命中時為 `/api/*`），永遠不是 `c.req.path`：原始路徑帶著機密與可連結的識別碼（`:shareToken` 即公開書櫃的密鑰本身，`:id` 是 email 推導的 userId），寫進 log 等於把它們留在可長期查詢的欄位裡。
 

@@ -151,7 +151,8 @@ describe("usePushResync and the server a marker names", () => {
 
   it("control: the same stale marker naming this server is registered again", async () => {
     const sub = subscribed();
-    writePushMarker(USER, SERVER, ENDPOINT, Date.now() - 8 * DAY);
+    // This login's tag ("tok"), so the age is what triggers the register.
+    writePushMarker(USER, SERVER, ENDPOINT, Date.now() - 8 * DAY, "tok");
 
     render();
 

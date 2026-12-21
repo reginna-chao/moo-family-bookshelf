@@ -1,11 +1,11 @@
-/** Push-subscription registrations a resync still has running, per userId: a disable sends its
- *  server removal only after they settle, or a late registration could re-add what it removed. */
+/** Push-subscription registrations (a resync's or an enable's) still running in this tab, per
+ *  userId: a disable's removal and the next resync go out only after they settle. */
 
 const pending = new Map<string, Set<Promise<void>>>();
 
-/** Track `registration` as one of `userId`'s running ones (all are kept, not just the latest: a
- *  token refresh restarts the resync while the earlier PUT may still be in flight). Its entry goes
- *  once it settles, before anything waiting on it resumes. */
+/** Track `registration` as one of `userId`'s running ones (all are kept, not just the latest: an
+ *  enable does not wait for a resync's still in flight, so two can overlap). Its entry goes once it
+ *  settles, before anything waiting on it resumes. */
 export function trackPushRegistration(
   userId: string,
   registration: Promise<unknown>,

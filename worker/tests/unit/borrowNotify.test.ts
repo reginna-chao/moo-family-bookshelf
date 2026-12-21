@@ -7,15 +7,18 @@ import {
   BorrowStatus,
   kvKeys,
   PUSH_SUBSCRIPTION_MAX_AGE_SEC,
+  TOKEN_TTL_SECONDS,
   type PushSubscriptionEntry,
 } from "../../src/kv/schema";
+import { putAuthTokenRecord } from "../../src/kv/auth";
 import type { Env } from "../../src/utils/env";
 import { createMockKV, getPutTtl } from "../helpers/mockKv";
 import { watchKvOps } from "../helpers/kvOps";
-import { USER1 } from "../helpers/ids";
+import { USER1, USER2 } from "../helpers/ids";
 import {
   decryptPushJson,
   fcmEndpoint,
+  PUSH_TOKEN_HASH,
   pushEntry,
   vapidAudience,
   vapidEnv,
@@ -28,11 +31,21 @@ import {
  *
  * WHAT ONE EVENT COSTS. No VAPID config ⇒ nothing at all: zero KV operations,
  * zero fetches. Otherwise ONE `push:` read; no subscriptions ⇒ stop; else one
- * POST per subscription and at most ONE write-back: entries answered 404 / 410
- * dropped, entries delivered (`ok`) whose `refreshedAt` is more than 7 days old
- * re-stamped to now (so an owner who never opens the PWA keeps receiving), and
- * nothing written when neither happened. 401 / 403 / 5xx / a thrown fetch are
- * `failed` and change nothing.
+ * `token:` read per DISTINCT login, one POST per subscription whose login is
+ * live, and at most ONE write-back: entries answered 404 / 410 dropped, entries
+ * delivered (`ok`) whose `refreshedAt` is more than 7 days old re-stamped to now
+ * (so a device that keeps receiving does not expire), and nothing written when
+ * neither happened. 401 / 403 / 5xx / a thrown fetch are `failed` and change
+ * nothing.
+ *
+ * THE LOGIN CHECK (#514). An entry is live when `token:{tokenHash}` exists AND
+ * names the notified user. A dead one gets no delivery and is never deleted or
+ * refreshed: a lagging KV read can miss a login that was just issued, so the
+ * entry must survive every write-back field for field. The write-back cases put
+ * the dead entry FIRST, where matching outcomes to entries by position instead
+ * of by endpoint would hit the wrong one. A `token:` read that throws sends and
+ * writes nothing at all. `seed` makes every entry's login live by default; a
+ * case kills one with `logins: { [hash]: null }` or gives it to another user.
  *
  * THE PAYLOAD is `{"type": <event>}` and nothing else — no title, no name. Each
  * body is decrypted with the fixture user agent's keys (`decryptPushJson`) to
@@ -78,8 +91,20 @@ function fetchAnswering(respond: (url: string) => number | Error = () => 201) {
   }) as typeof fetch;
 }
 
-async function seed(entries: PushSubscriptionEntry[]): Promise<void> {
+/** Store `entries`, plus a live `token:{hash}` per distinct login. `logins` overrides a hash's owner: `null` = no key. */
+async function seed(
+  entries: PushSubscriptionEntry[],
+  logins: Record<string, string | null> = {},
+): Promise<void> {
   await kv.put(KEY, JSON.stringify({ subscriptions: entries }));
+  const createdAt = new Date().toISOString();
+  const expiresAt = Date.now() + TOKEN_TTL_SECONDS * 1000;
+  for (const hash of new Set(entries.map((entry) => entry.tokenHash))) {
+    const userId = hash in logins ? logins[hash] : USER1;
+    if (userId === null) continue;
+    const token = { userId, createdAt, expiresAt };
+    await putAuthTokenRecord(kv, hash, token, TOKEN_TTL_SECONDS);
+  }
 }
 
 async function stored(): Promise<PushSubscriptionEntry[] | null> {
@@ -140,7 +165,7 @@ describe("notifyBorrowEvent — push off", () => {
     expect(deliveries).toEqual([]);
   });
 
-  it("reads push:{target} once and stops when it holds no subscription", async () => {
+  it("reads push:{target} once, no token: at all, and stops when it holds no subscription", async () => {
     const ops = watchKvOps(kv);
 
     await notifyBorrowEvent(env(), USER1, "borrow-request", fetchAnswering());
@@ -351,6 +376,147 @@ describe("notifyBorrowEvent — the write-back", () => {
 
     expect(ops.writeTrail()).toEqual([`put ${KEY}`]);
     expect(await stored()).toEqual([{ ...stale, refreshedAt: iso(now) }]);
+  });
+});
+
+describe("notifyBorrowEvent — the login check", () => {
+  const LIVE = PUSH_TOKEN_HASH;
+  const LIVE_2 = "cd".repeat(32);
+  const DEAD = "ef".repeat(32);
+  const now = Date.parse("2026-12-10T00:00:00.000Z");
+  /** An entry bound to the login `tokenHash`, last refreshed `days` days ago. */
+  const entry = (name: string, tokenHash: string, days = 0) =>
+    pushEntry(fcmEndpoint(name), iso(now - days * DAY_MS), { tokenHash });
+  const notify = (respond?: (url: string) => number | Error) =>
+    notifyBorrowEvent(env(), USER1, "borrow-request", fetchAnswering(respond));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+  });
+
+  it.each([
+    { label: "has no token: record", owner: null },
+    { label: "belongs to another user", owner: USER2 },
+  ])(
+    "sends, writes and logs nothing when the login $label, and keeps the entry",
+    async ({ owner }) => {
+      // 20 days old: a delivery would also have re-stamped it.
+      const dead = entry("dead", DEAD, 20);
+      await seed([dead], { [DEAD]: owner });
+      const ops = watchKvOps(kv);
+
+      await notify();
+
+      expect(deliveries).toEqual([]);
+      expect(ops.getKeys()).toEqual([KEY, kvKeys.authToken(DEAD)]);
+      expect(ops.writeTrail()).toEqual([]);
+      expect(await stored()).toEqual([dead]);
+      expect(consoleWarn).not.toHaveBeenCalled();
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("delivers to the live entries only, and writes nothing when nothing changed", async () => {
+    const entries = [
+      entry("dead", DEAD, 20),
+      entry("live", LIVE),
+      entry("foreign", LIVE_2, 20),
+    ];
+    await seed(entries, { [DEAD]: null, [LIVE_2]: USER2 });
+    const ops = watchKvOps(kv);
+
+    await notify();
+
+    expect(deliveries.map((d) => d.url)).toEqual([fcmEndpoint("live")]);
+    expect(ops.writeTrail()).toEqual([]);
+    expect(await stored()).toEqual(entries);
+  });
+
+  it("prunes a live entry answered 410 and leaves the dead ones unchanged", async () => {
+    const dead = entry("dead", DEAD, 20);
+    const keep = entry("keep", LIVE);
+    const deadToo = entry("dead-too", DEAD, 9);
+    await seed([dead, entry("gone", LIVE), keep, deadToo], { [DEAD]: null });
+    const ops = watchKvOps(kv);
+
+    await notify((url) => (url === fcmEndpoint("gone") ? 410 : 201));
+
+    expect(ops.writeTrail()).toEqual([`put ${KEY}`]);
+    expect(await stored()).toEqual([dead, keep, deadToo]);
+  });
+
+  it("keeps the record when the only live entry is gone and a dead one remains", async () => {
+    const dead = entry("dead", DEAD, 20);
+    await seed([dead, entry("gone", LIVE)], { [DEAD]: null });
+    const ops = watchKvOps(kv);
+
+    await notify(() => 410);
+
+    expect(ops.writeTrail()).toEqual([`put ${KEY}`]);
+    expect(await stored()).toEqual([dead]);
+  });
+
+  it("re-stamps a delivered entry older than 7 days and leaves an older dead one unchanged", async () => {
+    const dead = entry("dead", DEAD, 20);
+    const old = entry("old", LIVE, 8);
+    await seed([dead, old], { [DEAD]: null });
+
+    await notify();
+
+    expect(await stored()).toEqual([dead, { ...old, refreshedAt: iso(now) }]);
+  });
+
+  it("counts only live entries in the failure log", async () => {
+    await seed([entry("dead", DEAD), entry("live", LIVE)], { [DEAD]: null });
+
+    await notify(() => 500);
+
+    expect(consoleWarn.mock.calls).toEqual([
+      [
+        "PUSH_NOTIFY_PARTIAL_FAILURE",
+        { failed: 1, hosts: ["fcm.googleapis.com"] },
+      ],
+    ]);
+  });
+
+  it("reads each distinct login once, however many entries share it", async () => {
+    await seed([entry("a", LIVE), entry("b", LIVE_2), entry("c", LIVE)]);
+    const ops = watchKvOps(kv);
+
+    await notify();
+
+    expect(ops.getKeys()).toEqual([
+      KEY,
+      kvKeys.authToken(LIVE),
+      kvKeys.authToken(LIVE_2),
+    ]);
+    expect(deliveries).toHaveLength(3);
+  });
+
+  it("sends and writes nothing when one login's read throws, logging the safe summary only", async () => {
+    // The live entry is stale, so a delivery would have shown up as a write too.
+    const entries = [entry("live", LIVE, 8), entry("unknown", LIVE_2, 8)];
+    await seed(entries);
+    const unreadable = kvKeys.authToken(LIVE_2);
+    const realGet = kv.get.bind(kv) as (...args: unknown[]) => unknown;
+    vi.spyOn(kv, "get").mockImplementation(((...args: unknown[]) =>
+      args[0] === unreadable
+        ? Promise.reject(new Error(`KV GET failed: 500 key ${unreadable}`))
+        : realGet(...args)) as never);
+    const ops = watchKvOps(kv);
+
+    await expect(notify()).resolves.toBeUndefined();
+
+    expect(deliveries).toEqual([]);
+    expect(ops.writeTrail()).toEqual([]);
+    expect(await stored()).toEqual(entries);
+    expect(consoleError.mock.calls).toEqual([
+      [
+        "PUSH_NOTIFY_FAILED",
+        { err: { name: "Error", kvOp: "GET", kvStatus: 500 } },
+      ],
+    ]);
   });
 });
 

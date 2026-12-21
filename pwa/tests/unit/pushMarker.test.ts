@@ -21,7 +21,10 @@ import {
  * counts as no marker, so a corrupt value can never read as "on". A read names
  * the server it asks for: a marker written for another server, or an older
  * marker without a `server` field, reads as none (the same email on another
- * server has the same userId, so the key alone cannot tell them apart).
+ * server has the same userId, so the key alone cannot tell them apart). An
+ * optional `tokenTag` names the login it was registered with: written only when
+ * given, and left out on read when missing or not a string, the marker staying
+ * valid (the resync then registers once more).
  * `isStoredPushMarker` is true only while the stored marker is exactly the one
  * given (server, endpoint and time). `clearPushMarker` drops whatever is stored,
  * whichever server it names. A logout removes it with the user's other keys
@@ -115,6 +118,47 @@ describe("pushMarker", () => {
       server: SERVER,
     });
   });
+
+  it("round-trips a tokenTag when one is given", () => {
+    const written = writePushMarker(USER, SERVER, ENDPOINT, 1234, "tag");
+
+    const expected = {
+      endpoint: ENDPOINT,
+      at: 1234,
+      server: SERVER,
+      tokenTag: "tag",
+    };
+    expect(written).toEqual(expected);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(expected);
+    expect(readPushMarker(USER, SERVER)).toEqual(expected);
+  });
+
+  it("writes and reads no tokenTag key when none is given", () => {
+    const written = writePushMarker(USER, SERVER, ENDPOINT, 1234);
+
+    expect(written).not.toHaveProperty("tokenTag");
+    expect(localStorage.getItem(KEY)).not.toContain("tokenTag");
+    expect(readPushMarker(USER, SERVER)).not.toHaveProperty("tokenTag");
+  });
+
+  it.each<[string, unknown]>([
+    ["a number", 5],
+    ["null", null],
+    ["a boolean", true],
+    ["an object", { tag: "tag" }],
+    ["an array", ["tag"]],
+  ])(
+    "leaves out a tokenTag that is %s, the marker still valid",
+    (_l, tokenTag) => {
+      const marker = { endpoint: ENDPOINT, at: 1, server: SERVER };
+      localStorage.setItem(KEY, JSON.stringify({ ...marker, tokenTag }));
+
+      const read = readPushMarker(USER, SERVER);
+
+      expect(read).toEqual(marker);
+      expect(read).not.toHaveProperty("tokenTag");
+    },
+  );
 
   it("treats a throwing storage read as no marker", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
