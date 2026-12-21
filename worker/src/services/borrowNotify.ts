@@ -1,5 +1,5 @@
-/** Borrow-event Web Push: encrypt `{"type": …}` for each of the target's subscriptions, send, then prune / refresh
- *  in at most one write. Design and residuals: docs/architecture.md → 借閱推播通知. */
+/** Borrow-event Web Push: encrypt `{"type": …}` for each of the target's subscriptions whose login is still valid,
+ *  send, then prune / refresh in at most one write. Design and residuals: docs/architecture.md → 借閱推播通知. */
 import { getVapidConfig, type Env, type VapidConfig } from "../utils/env";
 import { summarizeErrorForLog } from "../utils/errorLog";
 import {
@@ -7,6 +7,7 @@ import {
   type PushSubscriptionEntry,
   type PushSubscriptionRecord,
 } from "../kv/schema";
+import { getAuthTokenRecord } from "../kv/auth";
 import {
   putPushSubscriptions,
   readPushSubscriptions,
@@ -20,7 +21,7 @@ import { sendWebPush, type PushDeliveryOutcome } from "./webPush/send";
 export type BorrowNotifyType =
   "borrow-request" | "borrow-lent" | "borrow-rejected";
 
-/** A delivered subscription whose `refreshedAt` is older than this is refreshed, so an owner who never opens the PWA keeps it. */
+/** A delivered subscription whose `refreshedAt` is older than this is refreshed, so a device that keeps receiving does not expire. */
 const PUSH_REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 const encoder = new TextEncoder();
@@ -75,24 +76,55 @@ function hostOf(endpoint: string): string {
   }
 }
 
-/** The single write-back: gone entries dropped, stale delivered ones refreshed; `null` = nothing to write. */
+/** The subscriptions whose registering login is still a live `token:` record of the target, in stored order.
+ *  One read per distinct login; a read that throws rejects, so nothing is sent on an unknown login. */
+async function liveSubscriptions(
+  kv: KVNamespace,
+  targetUserId: string,
+  subscriptions: readonly PushSubscriptionEntry[],
+): Promise<PushSubscriptionEntry[]> {
+  const hashes = [...new Set(subscriptions.map((entry) => entry.tokenHash))];
+  const records = await Promise.all(
+    hashes.map((hash) => getAuthTokenRecord(kv, hash)),
+  );
+  const live = new Set(
+    hashes.filter((_, i) => records[i]?.userId === targetUserId),
+  );
+  return subscriptions.filter((entry) => live.has(entry.tokenHash));
+}
+
+/** The single write-back: gone entries dropped, stale delivered ones refreshed; `null` = nothing to write.
+ *  `outcomes` is keyed by endpoint; an entry without one (its login is dead) is kept unchanged. */
 function nextRecord(
   record: PushSubscriptionRecord,
-  outcomes: readonly PushDeliveryOutcome[],
+  outcomes: ReadonlyMap<string, PushDeliveryOutcome>,
   nowMs: number,
 ): PushSubscriptionRecord | null {
   const gone = new Set<string>();
   const stale = new Set<string>();
-  record.subscriptions.forEach((entry, i) => {
-    if (outcomes[i] === "gone") gone.add(entry.endpoint);
-    const age = nowMs - Date.parse(entry.refreshedAt);
-    if (outcomes[i] === "ok" && age > PUSH_REFRESH_AFTER_MS) {
-      stale.add(entry.endpoint);
-    }
-  });
+  for (const { endpoint, refreshedAt } of record.subscriptions) {
+    const outcome = outcomes.get(endpoint);
+    if (outcome === "gone") gone.add(endpoint);
+    const age = nowMs - Date.parse(refreshedAt);
+    if (outcome === "ok" && age > PUSH_REFRESH_AFTER_MS) stale.add(endpoint);
+  }
   if (gone.size === 0 && stale.size === 0) return null;
   const nowIso = new Date(nowMs).toISOString();
   return touchEndpoints(dropEndpoints(record, gone), stale, nowIso);
+}
+
+/** Host and count only: an endpoint is a device-bound capability URL. */
+function warnFailedHosts(
+  outcomes: ReadonlyMap<string, PushDeliveryOutcome>,
+): void {
+  const failedHosts = [...outcomes]
+    .filter(([, outcome]) => outcome === "failed")
+    .map(([endpoint]) => hostOf(endpoint));
+  if (failedHosts.length === 0) return;
+  console.warn("PUSH_NOTIFY_PARTIAL_FAILURE", {
+    failed: failedHosts.length,
+    hosts: [...new Set(failedHosts)],
+  });
 }
 
 async function notifySubscriptions(
@@ -105,39 +137,36 @@ async function notifySubscriptions(
   const nowMs = Date.now();
   const record = await readPushSubscriptions(kv, targetUserId, nowMs);
   if (record.subscriptions.length === 0) return;
+  // Skipped, never deleted: a lagging KV read can miss a login that was just issued.
+  const live = await liveSubscriptions(kv, targetUserId, record.subscriptions);
+  if (live.length === 0) return;
 
   const plaintext = encoder.encode(JSON.stringify({ type }));
   const authorizationFor = vapidSigner(config, Math.floor(nowMs / 1000));
   const settled = await Promise.allSettled(
-    record.subscriptions.map((entry) =>
-      deliver(entry, plaintext, authorizationFor, fetchFn),
-    ),
+    live.map((entry) => deliver(entry, plaintext, authorizationFor, fetchFn)),
   );
-  const outcomes = settled.map((r): PushDeliveryOutcome =>
-    r.status === "fulfilled" ? r.value : "failed",
+  const outcomes = new Map<string, PushDeliveryOutcome>(
+    settled.map((r, i) => [
+      live[i].endpoint,
+      r.status === "fulfilled" ? r.value : "failed",
+    ]),
   );
-
-  const failedHosts = record.subscriptions
-    .filter((_, i) => outcomes[i] === "failed")
-    .map((entry) => hostOf(entry.endpoint));
-  if (failedHosts.length > 0) {
-    // Host and count only: an endpoint is a device-bound capability URL.
-    console.warn("PUSH_NOTIFY_PARTIAL_FAILURE", {
-      failed: failedHosts.length,
-      hosts: [...new Set(failedHosts)],
-    });
-  }
+  warnFailedHosts(outcomes);
 
   const next = nextRecord(record, outcomes, nowMs);
   if (next) await putPushSubscriptions(kv, targetUserId, next);
 }
 
 /**
- * Push one borrow event to every subscription of `targetUserId`. With no VAPID
- * configuration it returns at once and performs no KV operation. Otherwise one
- * `push:` read, one send per subscription, and at most one write (404 / 410
- * pruned; delivered entries older than 7 days refreshed). Never rejects: any
- * other error is logged as `PUSH_NOTIFY_FAILED` (summary only) and swallowed.
+ * Push one borrow event to every subscription of `targetUserId` whose login is
+ * still valid. With no VAPID configuration it returns at once and performs no KV
+ * operation. Otherwise one `push:` read + one `token:` read per distinct login
+ * (none without a subscription), one send per live subscription, and at most one
+ * write (404 / 410 pruned; delivered entries older than 7 days refreshed). An
+ * entry whose `token:` record is gone or names another user is skipped and kept
+ * as is until it expires. Never rejects: any other error, a failed `token:` read
+ * included, is logged as `PUSH_NOTIFY_FAILED` (summary only) and swallowed.
  */
 export async function notifyBorrowEvent(
   env: Env,

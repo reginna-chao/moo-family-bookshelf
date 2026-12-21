@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import app from "../../src/index";
 import { userPushRoutes } from "../../src/routes/userPush";
 import type { Env } from "../../src/utils/env";
+import { hashAuthToken } from "../../src/utils/crypto";
 import {
   BoolFlag,
   kvKeys,
@@ -33,7 +34,9 @@ import { fcmEndpoint, pushEntry, RFC8291, vapidEnv } from "../helpers/push";
  * `INVALID_FIELDS` / `INVALID_PUSH_ENDPOINT` (the split is pinned per input in
  * `tests/unit/pushSubscription.test.ts`; here one row of each proves the route
  * maps both codes and their messages) → read → upsert → one put →
- * `200 { data: { registered: 1 } }`.
+ * `200 { data: { registered: 1 } }`. The stored entry's `tokenHash` is the hash
+ * of the bearer that sent the PUT (#514), never anything from the body, and no
+ * response returns it.
  *
  * REMOVE order: 401 → 403 → the same charge → `INVALID_JSON` /
  * `INVALID_PAYLOAD` / `INVALID_FIELDS` → read → a write ONLY when the endpoint
@@ -276,7 +279,9 @@ describe("PUT /api/user/:id/push — registering", () => {
     expect(ops.writeTrail()).toEqual([`put ${PUSH_KEY}`]);
     expect(ops.getKeys().filter((k) => k === PUSH_KEY)).toHaveLength(1);
     expect(await stored()).toEqual([
-      pushEntry(fcmEndpoint(1), new Date(now).toISOString()),
+      pushEntry(fcmEndpoint(1), new Date(now).toISOString(), {
+        tokenHash: await hashAuthToken(token),
+      }),
     ]);
     expect(getPutTtl(kv, PUSH_KEY)).toBe(PUSH_SUBSCRIPTION_MAX_AGE_SEC);
   });
@@ -300,9 +305,52 @@ describe("PUT /api/user/:id/push — registering", () => {
     expect(await stored()).toEqual([
       {
         ...pushEntry(fcmEndpoint(1), new Date(later).toISOString()),
+        tokenHash: await hashAuthToken(token),
         createdAt: new Date(first).toISOString(),
       },
     ]);
+  });
+
+  it("binds a re-registered endpoint to the login registering it now, createdAt kept", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const first = Date.parse("2026-12-01T00:00:00.000Z");
+    vi.setSystemTime(first);
+    const oldToken = await seedAuthToken(kv, USER1);
+    const newToken = await seedAuthToken(kv, USER1, {
+      token: "9".repeat(64),
+      appendTo: true,
+    });
+    expect((await register(oldToken, fcmEndpoint(1))).status).toBe(200);
+    const before = await stored();
+    vi.setSystemTime(first + DAY_MS);
+
+    expect((await register(newToken, fcmEndpoint(1))).status).toBe(200);
+
+    expect(before?.[0].tokenHash).toBe(await hashAuthToken(oldToken));
+    expect(await stored()).toEqual([
+      pushEntry(fcmEndpoint(1), new Date(first).toISOString(), {
+        tokenHash: await hashAuthToken(newToken),
+        refreshedAt: new Date(first + DAY_MS).toISOString(),
+      }),
+    ]);
+  });
+
+  it("ignores a tokenHash in the body and never returns the stored one", async () => {
+    const token = await seedAuthToken(kv, USER1);
+    const own = await hashAuthToken(token);
+    const smuggled = "cd".repeat(32);
+
+    const res = await register(token, fcmEndpoint(1), {
+      body: {
+        endpoint: fcmEndpoint(1),
+        tokenHash: smuggled,
+        keys: { ...KEYS, tokenHash: smuggled },
+      },
+    });
+
+    expect(await res.json()).toEqual({ data: { registered: BoolFlag.TRUE } });
+    expect((await stored())?.map((s) => s.tokenHash)).toEqual([own]);
+    expect(await kv.get(PUSH_KEY)).not.toContain(smuggled);
   });
 
   it(`keeps at most ${MAX_PUSH_SUBSCRIPTIONS} devices, dropping the least recently refreshed`, async () => {

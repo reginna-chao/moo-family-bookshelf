@@ -35,7 +35,8 @@ import {
  * The marker is written BEFORE the PUT, so a resync running meanwhile (rule 4:
  * unmarked → unsubscribe) cannot drop the new subscription; a failed PUT
  * unsubscribes and clears the marker, showing the 429 back-off copy or
- * ENABLE_FAILED.
+ * ENABLE_FAILED. That marker names no login, so such a resync registers the same
+ * subscription a second time and adds its login's tag; the switch still ends on.
  *
  * disable: the server is told and the device unsubscribes side by side (the
  * unsubscribe never waits for the server); off as soon as the device has
@@ -422,7 +423,7 @@ describe("useBorrowNotifications", () => {
       expect(fake.notification.requestPermission).not.toHaveBeenCalled();
     });
 
-    it("survives a session-start resync while the register is in flight", async () => {
+    it("survives a session-start resync, which registers once more, while the register is in flight", async () => {
       fake = installFakePush();
       let finish!: () => void;
       register.mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
@@ -443,12 +444,19 @@ describe("useBorrowNotifications", () => {
       });
       expect(sub.unsubscribe).not.toHaveBeenCalled();
       expect(getConfig).toHaveBeenCalledTimes(2);
+      expect(register).toHaveBeenCalledTimes(2);
+      expect(result.current.status).toBe("busy");
       await act(async () => finish());
 
       await waitFor(() => expect(result.current.status).toBe("on"));
+      expect(register).toHaveBeenCalledTimes(2);
+      expect(register.mock.calls[1]).toEqual(register.mock.calls[0]);
       expect(sub.unsubscribe).not.toHaveBeenCalled();
       expect(fake.current()).toBe(sub);
-      expect(readPushMarker(USER, SERVER)?.endpoint).toBe(sub.endpoint);
+      expect(readPushMarker(USER, SERVER)).toMatchObject({
+        endpoint: sub.endpoint,
+        tokenTag: "tok",
+      });
       resync.unmount();
     });
   });

@@ -17,8 +17,8 @@ import {
 } from "../../helpers/fakePush";
 
 /**
- * usePushResync (PWA): on every session start, keeps this device's
- * borrow-notification subscription in step with the server. The rules, in order:
+ * usePushResync (PWA): on every session start and every change of login, keeps this
+ * device's borrow-notification subscription in step with the server. The rules, in order:
  *  1. no userId, no authToken, or push unsupported → nothing at all (without a
  *     token the PUT would 401 into a recovery join);
  *  2. permission not granted → drop the marker;
@@ -29,9 +29,14 @@ import {
  *     read (a disable cleared it, or an enable rewrote it: new endpoint, or the
  *     same endpoint at a new time) → nothing, neither register nor unsubscribe, the
  *     mark left as that step wrote it; another key → unsubscribe and drop the
- *     marker; else register again when the endpoint changed or the mark is 7+ days
- *     old, and refresh the mark — only while the stored mark is still exactly the
+ *     marker; else register again when the endpoint changed, the mark is 7+ days
+ *     old or the mark's `tokenTag` is not the current login's (missing included),
+ *     and refresh the mark — only while the stored mark is still exactly the
  *     one read before the PUT: a disable or an enable during the PUT keeps it.
+ * Why the login counts (#514): the server stops sending to a subscription once the
+ * login that registered it is revoked, so a new login must register it again at once.
+ * A tag is the first 16 characters of the auth token, so "tok" is its own tag. The
+ * "registers again when" rows seed that tag, so only the endpoint or the age triggers them.
  * Results landing after unmount are ignored (`cancelled`). Every marker here
  * names the client's server and the session is left alone; markers for another
  * server and session changes are in usePushResync.otherServer.test.ts.
@@ -42,6 +47,8 @@ const KEY_A = makeVapidKey(1);
 const KEY_B = makeVapidKey(2);
 const DAY = 24 * 60 * 60 * 1000;
 const ENDPOINT = "https://push.example/a";
+/** The login every render uses by default; shorter than a tag, so its tag is itself. */
+const TOKEN = "tok";
 const MARKER_KEY = namespacedKey(USER, "pushEndpoint");
 
 let fake: FakePush | null = null;
@@ -81,7 +88,7 @@ async function settle(): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
 }
 
-function render(userId: string | null = USER, token: string | null = "tok") {
+function render(userId: string | null = USER, token: string | null = TOKEN) {
   return renderHook(({ u, t }) => usePushResync(apiClient, u, t), {
     initialProps: { u: userId, t: token },
   });
@@ -197,10 +204,10 @@ describe("usePushResync", () => {
       expect(register).not.toHaveBeenCalled();
     });
 
-    it("with the same endpoint and a fresh mark sends nothing", async () => {
+    it("with the same endpoint, a fresh mark and the same login sends nothing", async () => {
       subscribed();
       const at = Date.now() - 6 * DAY;
-      writePushMarker(USER, SERVER, ENDPOINT, at);
+      writePushMarker(USER, SERVER, ENDPOINT, at, TOKEN);
 
       render();
       await waitFor(() => expect(getConfig).toHaveBeenCalled());
@@ -211,6 +218,7 @@ describe("usePushResync", () => {
         endpoint: ENDPOINT,
         at,
         server: SERVER,
+        tokenTag: TOKEN,
       });
     });
 
@@ -221,7 +229,7 @@ describe("usePushResync", () => {
       "registers again when %s and refreshes the mark",
       async (_l, endpoint, age) => {
         subscribed();
-        writePushMarker(USER, SERVER, endpoint, Date.now() - age);
+        writePushMarker(USER, SERVER, endpoint, Date.now() - age, TOKEN);
         const before = Date.now();
 
         render();
@@ -268,6 +276,143 @@ describe("usePushResync", () => {
         at: 1,
         server: SERVER,
       });
+    });
+  });
+
+  describe("rule 5: the login that registered the mark", () => {
+    const LOGIN_A = "a1".repeat(32);
+    const LOGIN_B = "b2".repeat(32);
+    const TAG_A = LOGIN_A.slice(0, 16);
+    const TAG_B = LOGIN_B.slice(0, 16);
+    const WIRE = {
+      endpoint: ENDPOINT,
+      keys: { p256dh: "p256dh-key", auth: "auth-key" },
+    };
+
+    /** A subscribed device whose mark is a minute old, so only the login can trigger a register. */
+    function freshlyMarked(tokenTag?: string) {
+      const sub = subscribed();
+      const marker = writePushMarker(
+        USER,
+        SERVER,
+        ENDPOINT,
+        Date.now() - 60_000,
+        tokenTag,
+      );
+      return { sub, marker };
+    }
+
+    async function settledAfterKeyRead(reads: number): Promise<void> {
+      await waitFor(() => expect(getConfig).toHaveBeenCalledTimes(reads));
+      await settle();
+    }
+
+    it.each([
+      ["another login's tag", TAG_A],
+      ["no tag (written by the switch, or before tags existed)", undefined],
+    ])(
+      "a fresh mark with %s is registered once and takes the current login's tag",
+      async (_l, tokenTag) => {
+        const { sub, marker } = freshlyMarked(tokenTag);
+
+        const first = render(USER, LOGIN_B);
+        await settledAfterKeyRead(1);
+
+        expect(register).toHaveBeenCalledTimes(1);
+        expect(register).toHaveBeenCalledWith(USER, WIRE);
+        const stored = readPushMarker(USER, SERVER)!;
+        expect(stored).toEqual({ ...marker, at: stored.at, tokenTag: TAG_B });
+        expect(stored.at).toBeGreaterThan(marker.at);
+
+        // The next session start with the same login finds its own tag.
+        first.unmount();
+        render(USER, LOGIN_B);
+        await settledAfterKeyRead(2);
+
+        expect(register).toHaveBeenCalledTimes(1);
+        expect(readPushMarker(USER, SERVER)).toEqual(stored);
+        expect(sub.unsubscribe).not.toHaveBeenCalled();
+      },
+    );
+
+    it("a fresh mark with the current login's tag sends nothing", async () => {
+      const { marker } = freshlyMarked(TAG_B);
+
+      render(USER, LOGIN_B);
+      await settledAfterKeyRead(1);
+
+      expect(register).not.toHaveBeenCalled();
+      expect(readPushMarker(USER, SERVER)).toEqual(marker);
+    });
+
+    it("registers once more when the login changes from A to B mid-session", async () => {
+      freshlyMarked(TAG_A);
+      const { rerender } = render(USER, LOGIN_A);
+      await settledAfterKeyRead(1);
+      expect(register).not.toHaveBeenCalled();
+
+      rerender({ u: USER, t: LOGIN_B });
+      await settledAfterKeyRead(2);
+
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B);
+    });
+
+    it("login A's register answering after B's leaves B's mark", async () => {
+      freshlyMarked();
+      let answerA!: () => void;
+      register.mockReturnValueOnce(new Promise<void>((r) => (answerA = r)));
+      const { rerender } = render(USER, LOGIN_A);
+      await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+
+      rerender({ u: USER, t: LOGIN_B });
+      await waitFor(() =>
+        expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B),
+      );
+      expect(register).toHaveBeenCalledTimes(2);
+      const stored = localStorage.getItem(MARKER_KEY);
+      answerA();
+      await settle();
+
+      expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+    });
+
+    it.each([
+      ["another login's tag", TAG_A],
+      ["no tag", undefined],
+    ])(
+      "a failed register leaves a mark with %s as it was, and the next start tries again",
+      async (_l, tokenTag) => {
+        freshlyMarked(tokenTag);
+        const stored = localStorage.getItem(MARKER_KEY);
+        register.mockRejectedValueOnce(new Error("429"));
+
+        const first = render(USER, LOGIN_B);
+        await settledAfterKeyRead(1);
+        expect(register).toHaveBeenCalledTimes(1);
+        expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+
+        first.unmount();
+        render(USER, LOGIN_B);
+        await settledAfterKeyRead(2);
+
+        expect(register).toHaveBeenCalledTimes(2);
+        expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B);
+      },
+    );
+
+    it("keeps only the first 16 characters of the auth token in storage", async () => {
+      freshlyMarked();
+
+      render(USER, LOGIN_B);
+      await waitFor(() =>
+        expect(readPushMarker(USER, SERVER)?.tokenTag).toHaveLength(16),
+      );
+
+      expect(localStorage.getItem(MARKER_KEY)).toContain(TAG_B);
+      expect(localStorage.getItem(MARKER_KEY)).not.toContain(
+        LOGIN_B.slice(0, 17),
+      );
     });
   });
 
@@ -371,7 +516,7 @@ describe("usePushResync", () => {
       ["the same endpoint", ENDPOINT],
       ["an older endpoint", "https://push.example/old"],
     ])(
-      "control: an untouched stale mark on %s becomes the registered endpoint, this server and now",
+      "control: an untouched stale mark on %s becomes the registered endpoint, this server, this login and now",
       async (_l, markedEndpoint) => {
         const { done } = await registerPending(markedEndpoint);
 
@@ -384,6 +529,7 @@ describe("usePushResync", () => {
           endpoint: ENDPOINT,
           server: SERVER,
           at: expect.any(Number),
+          tokenTag: TOKEN,
         });
         expect(stored.at).toBeGreaterThanOrEqual(before);
         expect(stored.at).toBeLessThanOrEqual(Date.now());

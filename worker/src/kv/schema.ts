@@ -379,12 +379,15 @@ export interface AccountSettingsRecord {
  * One browser push subscription in `push:{userId}`. `p256dh` / `auth` are the
  * subscription's base64url keys; `refreshedAt` is the last time a device
  * re-registered it or a delivery to it succeeded, and an entry older than
- * `PUSH_SUBSCRIPTION_MAX_AGE_SEC` is dropped on read.
+ * `PUSH_SUBSCRIPTION_MAX_AGE_SEC` is dropped on read. `tokenHash` is the
+ * `hashAuthToken` of the login that registered it: nothing is sent to the entry
+ * once `token:{tokenHash}` is gone. Never returned or logged.
  */
 export interface PushSubscriptionEntry {
   endpoint: string;
   p256dh: string;
   auth: string;
+  tokenHash: string;
   createdAt: string;
   refreshedAt: string;
 }

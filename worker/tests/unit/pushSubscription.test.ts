@@ -24,7 +24,12 @@ import { encodeBase64Url } from "../../src/services/webPush/base64url";
 import { createMockKV, getPutTtl } from "../helpers/mockKv";
 import { watchKvOps } from "../helpers/kvOps";
 import { USER1 } from "../helpers/ids";
-import { fcmEndpoint, pushEntry, RFC8291 } from "../helpers/push";
+import {
+  fcmEndpoint,
+  PUSH_TOKEN_HASH,
+  pushEntry,
+  RFC8291,
+} from "../helpers/push";
 
 /**
  * The pure `push:{userId}` rules (`services/pushSubscription.ts`) and their data
@@ -43,8 +48,9 @@ import { fcmEndpoint, pushEntry, RFC8291 } from "../helpers/push";
  * classified before `keys`, so a bad endpoint wins over bad keys.
  *
  * STORED RECORDS are read as text and rebuilt: anything unusable reads as an
- * empty list, a malformed entry or one whose `refreshedAt` is more than 30 days
- * old is dropped alone. Writes carry `expirationTtl` = 30 days (pinned with
+ * empty list, a malformed entry (a missing or non-64-hex `tokenHash` included:
+ * the hash names the `token:` key read before a send) or one whose `refreshedAt`
+ * is more than 30 days old is dropped alone. Writes carry `expirationTtl` = 30 days (pinned with
  * `getPutTtl`; the mock never expires a key), and an empty list deletes the key.
  */
 
@@ -53,6 +59,7 @@ const NOW_ISO = new Date(NOW_MS).toISOString();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const iso = (ms: number) => new Date(ms).toISOString();
 const KEYS = { p256dh: RFC8291.uaPublic, auth: RFC8291.authSecret };
+const OTHER_TOKEN_HASH = "cd".repeat(32);
 
 describe("isAllowedPushHost", () => {
   it.each([
@@ -98,11 +105,12 @@ describe("parsePushSubscriptionBody", () => {
     });
   });
 
-  it("ignores extra fields (expirationTime, unknown keys)", () => {
+  it("ignores extra fields (expirationTime, unknown keys, a tokenHash)", () => {
     const parsed = parsePushSubscriptionBody({
       endpoint: fcmEndpoint(1),
       expirationTime: null,
-      keys: { ...KEYS, extra: "x" },
+      keys: { ...KEYS, extra: "x", tokenHash: OTHER_TOKEN_HASH },
+      tokenHash: OTHER_TOKEN_HASH,
       injected: "<script>",
     });
 
@@ -277,7 +285,25 @@ describe("toPushSubscriptionRecord", () => {
     });
   });
 
-  it("keeps only the five known fields of an entry", () => {
+  it.each<{ label: string; tokenHash: unknown }>([
+    { label: "missing", tokenHash: undefined },
+    { label: "a number", tokenHash: 1 },
+    { label: "empty", tokenHash: "" },
+    { label: "63 characters", tokenHash: PUSH_TOKEN_HASH.slice(1) },
+    { label: "65 characters", tokenHash: `${PUSH_TOKEN_HASH}a` },
+    { label: "upper-case hex", tokenHash: PUSH_TOKEN_HASH.toUpperCase() },
+    { label: "not hex", tokenHash: "z".repeat(64) },
+    { label: "another key's tail", tokenHash: `deleted:${PUSH_TOKEN_HASH}` },
+  ])("drops only the entry whose tokenHash is $label", ({ tokenHash }) => {
+    const good = pushEntry(fcmEndpoint(1), NOW_ISO);
+    const bad = { ...pushEntry(fcmEndpoint(2), NOW_ISO), tokenHash };
+
+    expect(
+      toPushSubscriptionRecord({ subscriptions: [bad, good] }, NOW_MS),
+    ).toEqual({ subscriptions: [good] });
+  });
+
+  it("keeps only the six known fields of an entry", () => {
     const good = pushEntry(fcmEndpoint(1), NOW_ISO);
 
     expect(
@@ -300,7 +326,11 @@ describe("toPushSubscriptionRecord", () => {
 });
 
 describe("upsertSubscription", () => {
-  const value = (n: number) => ({ endpoint: fcmEndpoint(n), ...KEYS });
+  const value = (n: number, tokenHash = PUSH_TOKEN_HASH) => ({
+    endpoint: fcmEndpoint(n),
+    ...KEYS,
+    tokenHash,
+  });
 
   it("adds a new endpoint with both timestamps = now", () => {
     expect(
@@ -308,10 +338,11 @@ describe("upsertSubscription", () => {
     ).toEqual({ subscriptions: [pushEntry(fcmEndpoint(1), NOW_ISO)] });
   });
 
-  it("refreshes a known endpoint: new keys and refreshedAt, createdAt kept, no duplicate", () => {
+  it("refreshes a known endpoint: new keys, tokenHash and refreshedAt, createdAt kept, no duplicate", () => {
     const old = pushEntry(fcmEndpoint(1), iso(NOW_MS - 5 * DAY_MS), {
       p256dh: "old",
       auth: "old",
+      tokenHash: OTHER_TOKEN_HASH,
     });
     const other = pushEntry(fcmEndpoint(2), iso(NOW_MS - DAY_MS));
 
@@ -392,7 +423,11 @@ describe("removeSubscription / dropEndpoints / touchEndpoints", () => {
     removeSubscription(record, a.endpoint);
     dropEndpoints(record, new Set([b.endpoint]));
     touchEndpoints(record, new Set([c.endpoint]), NOW_ISO);
-    upsertSubscription(record, { endpoint: a.endpoint, ...KEYS }, NOW_ISO);
+    upsertSubscription(
+      record,
+      { endpoint: a.endpoint, ...KEYS, tokenHash: OTHER_TOKEN_HASH },
+      NOW_ISO,
+    );
 
     expect(JSON.stringify(record)).toBe(before);
   });

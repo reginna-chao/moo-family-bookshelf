@@ -21,22 +21,28 @@ import { sessionMatches } from "./pushSession";
 /** A marked subscription is registered again once its mark is this old, so the server keeps it. */
 const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** How much of the auth token a mark keeps: enough to tell one login from another. */
+const TOKEN_TAG_LENGTH = 16;
+
 /**
  * Keep this device's borrow-notification subscription in step with the server
- * on every session start (rules in order): no session / token / push support →
- * nothing; permission not granted → drop the marker; once the subscription
- * lookup returns, a session that no longer matches (`sessionMatches`: same
- * userId AND the stored session's server is `apiClient`'s) → nothing; no
- * subscription → drop the marker; a subscription without this user's marker
- * for `apiClient`'s server (none, an older-format one, another server's) →
- * unsubscribe (never register it); a mark changed while the server's key is
- * read → nothing; a marked one made with another server key →
- * unsubscribe and drop the marker; otherwise, while the session still matches
- * after reading the server's key, register again when the endpoint changed or
- * the mark is a week old — unless a disable's server removal for this user is
- * pending (`hasPushRemoval`), then nothing — and refresh the mark only while
- * the session still matches and the stored mark is still the one read before
- * (a disable or an enable meanwhile owns it). That registration, mark refresh
+ * on every session start and every change of login (rules in order): no
+ * session / token / push support → nothing; permission not granted → drop the
+ * marker; once the subscription lookup returns, a session that no longer
+ * matches (`sessionMatches`: same userId AND the stored session's server is
+ * `apiClient`'s) → nothing; no subscription → drop the marker; a subscription
+ * without this user's marker for `apiClient`'s server (none, an older-format
+ * one, another server's) → unsubscribe (never register it); a mark changed
+ * while the server's key is read → nothing; a marked one made with another
+ * server key → unsubscribe and drop the marker; otherwise, while the session
+ * still matches after reading the server's key, register again when the
+ * endpoint changed, the mark is a week old, or the mark's `tokenTag` is not the current login's
+ * (the server stops sending to a subscription once the login that registered
+ * it is revoked; a mark without a tag counts as another login) — unless a
+ * disable's server removal for this user is pending (`hasPushRemoval`), then
+ * nothing — and refresh the mark, current login's tag included, only while the
+ * session still matches and the stored mark is still the one read before (a
+ * disable or an enable meanwhile owns it). That registration, mark refresh
  * included, is tracked (`trackPushRegistration`) until it settles, so a
  * disable sends its server removal only after it.
  */
@@ -48,17 +54,18 @@ export function usePushResync(
   useEffect(() => {
     if (!userId || !authToken || getPushSupport() !== "supported") return;
     let cancelled = false;
-    void resyncPush(apiClient, userId, () => cancelled);
+    void resyncPush(apiClient, userId, authToken, () => cancelled);
     return () => {
       cancelled = true;
     };
   }, [apiClient, userId, authToken]);
 }
 
-/** Never throws: a failed step leaves everything as it was until the next session start. */
+/** Never throws: a failed step leaves everything as it was until the next session start or login. */
 async function resyncPush(
   apiClient: ApiClient,
   userId: string,
+  authToken: string,
   isCancelled: () => boolean,
 ): Promise<void> {
   try {
@@ -93,7 +100,9 @@ async function resyncPush(
       return;
     }
     const fresh = Date.now() - marker.at < RESYNC_AFTER_MS;
-    if (sub.endpoint === marker.endpoint && fresh) return;
+    const tokenTag = authToken.slice(0, TOKEN_TAG_LENGTH);
+    const sameLogin = marker.tokenTag === tokenTag;
+    if (sub.endpoint === marker.endpoint && fresh && sameLogin) return;
     const wire = toWireSubscription(sub);
     if (!wire) return;
     // A disable's removal is pending: it must be the last server change, so neither PUT nor mark.
@@ -103,13 +112,14 @@ async function resyncPush(
       userId,
       marker,
       wire,
+      tokenTag,
       isCancelled,
     );
     // A disable meanwhile sends its server removal only once this (marker write included) settles.
     trackPushRegistration(userId, registered);
     await registered;
   } catch {
-    // Offline, refused or rate-limited: the next session start tries again.
+    // Offline, refused or rate-limited: the next session start or login tries again.
   }
 }
 
@@ -120,6 +130,7 @@ async function registerAndMark(
   userId: string,
   marker: PushMarker,
   wire: WirePushSubscription,
+  tokenTag: string,
   isCancelled: () => boolean,
 ): Promise<void> {
   await apiClient.push.register(userId, wire);
@@ -127,5 +138,6 @@ async function registerAndMark(
   if (isCancelled() || !sessionMatches(userId, apiClient)) return;
   // A disable (marker cleared) or a new enable (marker rewritten) during the PUT owns it now.
   if (!isStoredPushMarker(userId, marker)) return;
-  writePushMarker(userId, apiClient.getEndpoint(), wire.endpoint);
+  const server = apiClient.getEndpoint();
+  writePushMarker(userId, server, wire.endpoint, undefined, tokenTag);
 }

@@ -13,8 +13,12 @@ import {
   removeSubscription,
   upsertSubscription,
 } from "../services/pushSubscription";
-import { getAuthenticatedUserId } from "../middleware/auth";
+import {
+  getAuthenticatedUserId,
+  getPresentedAuthToken,
+} from "../middleware/auth";
 import { enforcePerUserRateLimit } from "../middleware/rateLimit";
+import { hashAuthToken } from "../utils/crypto";
 import { isJsonObject } from "../utils/validation";
 import { defaultHook, jsonRes } from "../utils/openapi";
 import { jsonError } from "../utils/errors";
@@ -60,7 +64,9 @@ const putPushRoute = createRoute({
   description:
     "Body `{ endpoint, keys: { p256dh, auth } }` from the browser's " +
     "PushSubscription. The endpoint must be https on a known push service. " +
-    "Re-registering an endpoint refreshes it; at most 10 per account.",
+    "Re-registering an endpoint refreshes it; at most 10 per account. The " +
+    "subscription follows the login that registered it: once that login is " +
+    "revoked or expires, nothing more is sent to it.",
   request: {
     params: UserIdParam,
   },
@@ -123,7 +129,8 @@ userPushRoutes.openapi(putPushRoute, async (c) => {
   const { id: userId } = c.req.valid("param");
 
   const authUserId = getAuthenticatedUserId(c);
-  if (!authUserId) {
+  const presentedToken = getPresentedAuthToken(c);
+  if (!authUserId || presentedToken === null) {
     return jsonError(c, 401, "UNAUTHORIZED", "Authentication required");
   }
   if (authUserId !== userId) {
@@ -179,11 +186,12 @@ userPushRoutes.openapi(putPushRoute, async (c) => {
         );
   }
 
+  const tokenHash = await hashAuthToken(presentedToken);
   const nowMs = Date.now();
   const stored = await readPushSubscriptions(c.env.KV, userId, nowMs);
   const next = upsertSubscription(
     stored,
-    parsed.value,
+    { ...parsed.value, tokenHash },
     new Date(nowMs).toISOString(),
   );
   await putPushSubscriptions(c.env.KV, userId, next);
