@@ -33,11 +33,19 @@ import {
  *     old or the mark's `tokenTag` is not the current login's (missing included),
  *     and refresh the mark — only while the stored mark is still exactly the
  *     one read before the PUT: a disable or an enable during the PUT keeps it.
+ *     The PUT goes out only once this user's registrations still running in this
+ *     tab have settled, since the server keeps the login of the last one. That
+ *     wait, its 10 s limit, the checks after it and what the server ends up
+ *     holding are in pushRegistrationOrder.test.ts; here, only that the A → B
+ *     login change sends B's PUT after A's, and (everywhere else) that nothing
+ *     running means no wait.
  * Why the login counts (#514): the server stops sending to a subscription once the
  * login that registered it is revoked, so a new login must register it again at once.
  * A tag is the first 16 characters of the auth token, so "tok" is its own tag. The
  * "registers again when" rows seed that tag, so only the endpoint or the age triggers them.
- * Results landing after unmount are ignored (`cancelled`). Every marker here
+ * Results landing after unmount are ignored (`cancelled`). A register a case holds
+ * (`holdRegister`) is settled in `afterEach` at the latest, or the next case's
+ * resync would wait for it. Every marker here
  * names the client's server and the session is left alone; markers for another
  * server and session changes are in usePushResync.otherServer.test.ts.
  */
@@ -52,6 +60,7 @@ const TOKEN = "tok";
 const MARKER_KEY = namespacedKey(USER, "pushEndpoint");
 
 let fake: FakePush | null = null;
+const settlers: (() => void)[] = [];
 const getConfig = vi.fn();
 const register = vi.fn();
 const apiClient = {
@@ -69,7 +78,9 @@ beforeEach(() => {
   register.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const answer of settlers.splice(0)) answer();
+  await settle();
   fake?.uninstall();
   fake = null;
   localStorage.clear();
@@ -80,6 +91,14 @@ function subscribed(key = KEY_A): FakeSubscription {
   const sub = makeSubscription(ENDPOINT, key);
   fake = installFakePush({ subscription: sub });
   return sub;
+}
+
+/** Holds the next `push.register` until `answer`; `afterEach` answers it if the case did not. */
+function holdRegister(): { answer: () => void } {
+  let answer!: () => void;
+  register.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+  settlers.push(answer);
+  return { answer };
 }
 
 /** Let the effect's async chain run to its end. */
@@ -358,23 +377,23 @@ describe("usePushResync", () => {
       expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B);
     });
 
-    it("login A's register answering after B's leaves B's mark", async () => {
+    it("login B registers only once login A's register has answered, and the mark ends on B", async () => {
       freshlyMarked();
-      let answerA!: () => void;
-      register.mockReturnValueOnce(new Promise<void>((r) => (answerA = r)));
+      const stored = localStorage.getItem(MARKER_KEY);
+      const loginA = holdRegister();
       const { rerender } = render(USER, LOGIN_A);
       await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
 
       rerender({ u: USER, t: LOGIN_B });
-      await waitFor(() =>
-        expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B),
-      );
-      expect(register).toHaveBeenCalledTimes(2);
-      const stored = localStorage.getItem(MARKER_KEY);
-      answerA();
+      await settledAfterKeyRead(2);
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+
+      loginA.answer();
       await settle();
 
-      expect(localStorage.getItem(MARKER_KEY)).toBe(stored);
+      expect(register).toHaveBeenCalledTimes(2);
+      expect(readPushMarker(USER, SERVER)?.tokenTag).toBe(TAG_B);
     });
 
     it.each([
@@ -484,11 +503,10 @@ describe("usePushResync", () => {
     async function registerPending(markedEndpoint = ENDPOINT) {
       subscribed();
       writePushMarker(USER, SERVER, markedEndpoint, 1);
-      let done!: () => void;
-      register.mockReturnValue(new Promise<void>((r) => (done = r)));
+      const { answer } = holdRegister();
       render();
       await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
-      return { done: () => done() };
+      return { done: answer };
     }
 
     it.each<[string, () => void]>([
@@ -674,13 +692,12 @@ describe("usePushResync", () => {
   it("does not refresh the mark when the register lands after unmount", async () => {
     subscribed();
     writePushMarker(USER, SERVER, ENDPOINT, 1);
-    let done!: () => void;
-    register.mockReturnValue(new Promise<void>((r) => (done = r)));
+    const { answer } = holdRegister();
 
     const { unmount } = render();
     await waitFor(() => expect(register).toHaveBeenCalled());
     unmount();
-    done();
+    answer();
     await settle();
 
     expect(readPushMarker(USER, SERVER)).toEqual({

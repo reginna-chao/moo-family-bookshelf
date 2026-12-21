@@ -35,8 +35,10 @@ import {
  * The marker is written BEFORE the PUT, so a resync running meanwhile (rule 4:
  * unmarked → unsubscribe) cannot drop the new subscription; a failed PUT
  * unsubscribes and clears the marker, showing the 429 back-off copy or
- * ENABLE_FAILED. That marker names no login, so such a resync registers the same
- * subscription a second time and adds its login's tag; the switch still ends on.
+ * ENABLE_FAILED. That marker names no login, so such a resync waits for the PUT,
+ * then registers the same subscription a second time and adds its login's tag; the
+ * switch still ends on. A failed PUT with a resync waiting, and what the server
+ * then holds, are in pushRegistrationOrder.test.ts.
  *
  * disable: the server is told and the device unsubscribes side by side (the
  * unsubscribe never waits for the server); off as soon as the device has
@@ -44,7 +46,8 @@ import {
  * background (a server that never answers leaves the switch usable). An enable
  * right after stays busy until that server call answers, at most 10 s, so the
  * late removal cannot drop the new registration; every case that leaves a
- * server call unanswered settles it in `afterEach`. Only when
+ * server call unanswered (a held PUT included: a later resync or disable would
+ * wait for it) settles it in `afterEach`. Only when
  * the device could not unsubscribe does the server's answer decide; both
  * failing keeps `on` with DISABLE_FAILED — those rules, and the "only what it
  * saw at the click" race cases, are in disableDevicePush.test.ts.
@@ -423,17 +426,18 @@ describe("useBorrowNotifications", () => {
       expect(fake.notification.requestPermission).not.toHaveBeenCalled();
     });
 
-    it("survives a session-start resync, which registers once more, while the register is in flight", async () => {
+    it("survives a session-start resync while the register is in flight; the resync registers once more only after it", async () => {
       fake = installFakePush();
       let finish!: () => void;
       register.mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+      settlers.push(finish);
       const { result } = await renderSettled("off");
       act(() => result.current.enable());
       await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
 
       const sub = fake.created[0];
       const resync = renderHook(() => usePushResync(apiClient, USER, "tok"));
-      // The resync is done once it has read the subscription and settled (3rd read: mount, enable, resync).
+      // The resync has read the subscription (3rd read: mount, enable, resync) and now waits.
       await waitFor(() =>
         expect(
           fake!.pushManager.getSubscription.mock.calls.length,
@@ -444,11 +448,14 @@ describe("useBorrowNotifications", () => {
       });
       expect(sub.unsubscribe).not.toHaveBeenCalled();
       expect(getConfig).toHaveBeenCalledTimes(2);
-      expect(register).toHaveBeenCalledTimes(2);
+      expect(register).toHaveBeenCalledTimes(1);
       expect(result.current.status).toBe("busy");
       await act(async () => finish());
 
       await waitFor(() => expect(result.current.status).toBe("on"));
+      await waitFor(() =>
+        expect(readPushMarker(USER, SERVER)?.tokenTag).toBe("tok"),
+      );
       expect(register).toHaveBeenCalledTimes(2);
       expect(register.mock.calls[1]).toEqual(register.mock.calls[0]);
       expect(sub.unsubscribe).not.toHaveBeenCalled();

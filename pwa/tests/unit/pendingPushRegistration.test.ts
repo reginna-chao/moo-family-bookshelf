@@ -6,9 +6,10 @@ import {
 } from "@/utils/pendingPushRegistration";
 
 /**
- * pendingPushRegistration (PWA): the per-account record of every push-subscription registration a
- * resync still has running, so the 借閱通知 switch's disable sends its server removal only after
- * them (a late registration would otherwise re-add what the removal dropped).
+ * pendingPushRegistration (PWA): the per-account record of every push-subscription registration (a
+ * resync's or an enable's) still running in this tab, so the 借閱通知 switch's disable sends its
+ * server removal only after them (a late one would otherwise re-add what the removal dropped), and
+ * so does the next resync with its own registration.
  *
  * Every tracked registration counts, not just the latest: `hasPushRegistrations(userId)` stays true
  * until ALL of that account's registrations have settled, resolved or rejected (a rejection never

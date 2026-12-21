@@ -7,7 +7,10 @@ import {
   toWireSubscription,
   type WirePushSubscription,
 } from "@/utils/devicePush";
-import { trackPushRegistration } from "@/utils/pendingPushRegistration";
+import {
+  trackPushRegistration,
+  waitForPushRegistrations,
+} from "@/utils/pendingPushRegistration";
 import { hasPushRemoval } from "@/utils/pendingPushRemoval";
 import {
   clearPushMarker,
@@ -24,6 +27,9 @@ const RESYNC_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 /** How much of the auth token a mark keeps: enough to tell one login from another. */
 const TOKEN_TAG_LENGTH = 16;
 
+/** Longest wait for this user's registrations already running: the transport has no timeout. */
+const RUNNING_REGISTRATION_WAIT_MS = 10_000;
+
 /**
  * Keep this device's borrow-notification subscription in step with the server
  * on every session start and every change of login (rules in order): no
@@ -38,13 +44,18 @@ const TOKEN_TAG_LENGTH = 16;
  * still matches after reading the server's key, register again when the
  * endpoint changed, the mark is a week old, or the mark's `tokenTag` is not the current login's
  * (the server stops sending to a subscription once the login that registered
- * it is revoked; a mark without a tag counts as another login) — unless a
- * disable's server removal for this user is pending (`hasPushRemoval`), then
- * nothing — and refresh the mark, current login's tag included, only while the
- * session still matches and the stored mark is still the one read before (a
- * disable or an enable meanwhile owns it). That registration, mark refresh
- * included, is tracked (`trackPushRegistration`) until it settles, so a
- * disable sends its server removal only after it.
+ * it is revoked; a mark without a tag counts as another login). The server
+ * keeps the login of the last registration, so before sending, wait (at most
+ * `RUNNING_REGISTRATION_WAIT_MS`) for this user's registrations still running
+ * in this tab, an earlier resync's or an enable's. Not settled in time, or
+ * afterwards the session left, the stored mark is no longer the one read, or a
+ * disable's server removal is pending (`hasPushRemoval`) → nothing, the mark
+ * left as it is for the next session start to judge. After registering, refresh
+ * the mark, current login's tag included, only while the session still matches
+ * and the stored mark is still the one read (a disable or an enable meanwhile
+ * owns it). The registration, mark refresh included, is tracked
+ * (`trackPushRegistration`) until it settles, so a disable's server removal and
+ * the next resync go out only after it; the wait before it is not tracked.
  */
 export function usePushResync(
   apiClient: ApiClient,
@@ -105,6 +116,15 @@ async function resyncPush(
     if (sub.endpoint === marker.endpoint && fresh && sameLogin) return;
     const wire = toWireSubscription(sub);
     if (!wire) return;
+    // The server keeps the login of the LAST registration, so an older one must land first.
+    if (
+      !(await waitForPushRegistrations(userId, RUNNING_REGISTRATION_WAIT_MS))
+    ) {
+      return;
+    }
+    // No await from here to the PUT.
+    if (isCancelled() || !sessionMatches(userId, apiClient)) return;
+    if (!isStoredPushMarker(userId, marker)) return;
     // A disable's removal is pending: it must be the last server change, so neither PUT nor mark.
     if (hasPushRemoval(userId)) return;
     const registered = registerAndMark(

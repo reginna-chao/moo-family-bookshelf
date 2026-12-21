@@ -3,6 +3,7 @@ import { ApiClient, ApiError } from "@/api/client";
 import { namespacedKey, USER_ID_KEY } from "@/hooks/authStorage";
 import { enableDevicePush } from "@/hooks/enableDevicePush";
 import { ENABLE_FAILED } from "@/utils/borrowNotificationMessages";
+import { hasPushRegistrations } from "@/utils/pendingPushRegistration";
 import { readPushMarker, writePushMarker } from "@/utils/pushMarker";
 import {
   installFakePush,
@@ -27,6 +28,10 @@ import {
  *
  * When no marker could be written at all (storage refused it, or the subscription has no wire form)
  * the new subscription is still unsubscribed, but a marker stored before this call is left alone.
+ *
+ * Every held PUT is settled in `afterEach` at the latest, because a running registration is tracked
+ * per account for the whole tab. What a resync or a disable does with a running enable is in
+ * pushRegistrationOrder.test.ts.
  */
 
 const USER = "a".repeat(64);
@@ -48,6 +53,7 @@ const apiClient = {
 const SERVER = apiClient.getEndpoint();
 const SERVER_B = new ApiClient(HOST_B).getEndpoint();
 const FAILED = { status: "off", error: ENABLE_FAILED };
+const settlers: (() => void)[] = [];
 
 beforeEach(() => {
   localStorage.clear();
@@ -55,7 +61,9 @@ beforeEach(() => {
   register.mockReset();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const settle of settlers.splice(0)) settle();
+  await vi.waitFor(() => expect(hasPushRegistrations(USER)).toBe(false));
   fake?.uninstall();
   fake = null;
   localStorage.clear();
@@ -74,12 +82,11 @@ function freshOnSubscribe(): FakeSubscription {
 async function registerPending() {
   let fail!: (e: Error) => void;
   register.mockReturnValueOnce(new Promise((_r, reject) => (fail = reject)));
+  const failPut = () => fail(new ApiError("INTERNAL_ERROR", "boom"));
+  settlers.push(failPut);
   const work = enableDevicePush(apiClient, USER, KEY);
   await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
-  return {
-    work,
-    fail: () => fail(new ApiError("INTERNAL_ERROR", "boom")),
-  };
+  return { work, fail: failPut };
 }
 
 describe("enableDevicePush when the registration fails", () => {

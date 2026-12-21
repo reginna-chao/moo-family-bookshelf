@@ -7,6 +7,7 @@ import {
   subscriptionUsesKey,
   toWireSubscription,
 } from "@/utils/devicePush";
+import { trackPushRegistration } from "@/utils/pendingPushRegistration";
 import { waitForPushRemoval } from "@/utils/pendingPushRemoval";
 import {
   clearPushMarker,
@@ -34,15 +35,17 @@ const PENDING_REMOVAL_WAIT_MS = 10_000;
  * subscription (`registerSubscription`). After the prompt it first waits (at most
  * `PENDING_REMOVAL_WAIT_MS`) for this user's server removal still running from a recent disable,
  * so that removal cannot land after the registration and drop it;
- * another account's removal is never waited for. The session is re-checked (`sessionMatches`: same
- * userId AND the stored session's server is `apiClient`'s) after the prompt, after that wait and
- * after subscribing. A logout, another account, or the same account signed in on another server
- * meanwhile ends it as `off`, with no marker or registration left and the new subscription
- * cancelled — unless the session stored now has its own marker naming it (servers sharing a key
- * get the same subscription back from `subscribe()`), so a tab still bound to the old server never
- * keeps or registers a subscription made with that server's key and never cancels the new
- * session's. It is also re-checked after the subscription lookup, before anything is dropped, and
- * after dropping one, before subscribing.
+ * another account's removal is never waited for. The registration is tracked
+ * (`trackPushRegistration`) from the start of its PUT until it succeeded or its own marker is
+ * cleared, so a resync or a disable's server removal goes out only after it. The session is
+ * re-checked (`sessionMatches`: same userId AND the stored session's server is `apiClient`'s)
+ * after the prompt, after that wait and after subscribing. A logout, another account, or the same
+ * account signed in on another server meanwhile ends it as `off`, with no marker or registration
+ * left and the new subscription cancelled — unless the session stored now has its own marker naming
+ * it (servers sharing a key get the same subscription back from `subscribe()`), so a tab still bound
+ * to the old server never keeps or registers a subscription made with that server's key and never
+ * cancels the new session's. It is also re-checked after the subscription lookup, before anything is
+ * dropped, and after dropping one, before subscribing.
  */
 export async function enableDevicePush(
   apiClient: ApiClient,
@@ -84,13 +87,27 @@ function claimedByStoredSession(sub: PushSubscription): boolean {
   );
 }
 
-/** Mark `sub` as this user's on `apiClient`'s server, then register it; a failure undoes only this
- *  call's own marker and subscription (`undoOwnEnable`). */
+/** Register `sub`, tracked until `markAndRegister` settles; the unsubscribe after a failure is
+ *  awaited here only, because it has no timeout and must not hold up a resync or a disable. */
 async function registerSubscription(
   apiClient: ApiClient,
   userId: string,
   sub: PushSubscription,
 ): Promise<DevicePushOutcome> {
+  const registration = markAndRegister(apiClient, userId, sub);
+  trackPushRegistration(userId, registration);
+  const { outcome, undone } = await registration;
+  await undone;
+  return outcome;
+}
+
+/** Mark `sub` as this user's on `apiClient`'s server, then register it; a failure undoes only this
+ *  call's own marker (cleared once this settles) and subscription (`undone`, still running). */
+async function markAndRegister(
+  apiClient: ApiClient,
+  userId: string,
+  sub: PushSubscription,
+): Promise<{ outcome: DevicePushOutcome; undone?: Promise<void> }> {
   let written: PushMarker | null = null;
   try {
     const wire = toWireSubscription(sub);
@@ -98,15 +115,16 @@ async function registerSubscription(
     // Marked before the PUT, so a resync running meanwhile cannot take it for a foreign one.
     written = writePushMarker(userId, apiClient.getEndpoint(), wire.endpoint);
     await apiClient.push.register(userId, wire);
-    return { status: "on", error: "" };
+    return { outcome: { status: "on", error: "" } };
   } catch (err) {
-    await undoOwnEnable(apiClient, userId, sub, written);
-    return { status: "off", error: enableErrorText(err) };
+    // Not awaited: the marker is cleared in this step, only the unsubscribe keeps running.
+    const undone = undoOwnEnable(apiClient, userId, sub, written);
+    return { outcome: { status: "off", error: enableErrorText(err) }, undone };
   }
 }
 
 /** Chrome's `unsubscribe()` cancels the registration's CURRENT subscription, so it runs only while
- *  this call's marker still stands (or none was written); the check and the clear are synchronous. */
+ *  this call's marker still stands (or none was written); check, clear and call are synchronous. */
 async function undoOwnEnable(
   apiClient: ApiClient,
   userId: string,

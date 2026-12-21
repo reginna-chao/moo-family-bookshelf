@@ -29,11 +29,12 @@ interface Lookup {
  * another server, must never be undone). A lookup still unanswered at the deadline ends it on with
  * an error, nothing sent and the marker kept; its late answer is ignored. For a matching session
  * this server's marker is read once, right after the lookup, and the browser unsubscribe starts in
- * that same synchronous step. The server removal goes out only once every resync registration still
- * running for this user has settled (`waitForPushRegistrations`), so disable is the last server
- * change; then the session is re-checked. The endpoint removed is the device's subscription found
- * by the lookup (the only one that can still deliver, whatever the marker names), else the marker's
- * read after the lookup. Registrations still running at the deadline, or a session that left during
+ * that same synchronous step. The server removal goes out only once every registration (a
+ * resync's or an enable's) still running for this user in this tab has settled
+ * (`waitForPushRegistrations`), so disable is the last server change; then the session is
+ * re-checked. The endpoint removed is the device's subscription found by the lookup (the only one
+ * that can still deliver, whatever the marker names), else the marker's read after the lookup.
+ * Registrations still running at the deadline, or a session that left during
  * that wait, mean no removal is sent. The removal, wait included, is tracked by
  * `trackPushRemoval` from the start, so an enable right after waits for it before registering. Off
  * as soon as EITHER side confirms (the device unsubscribed, or the server removed the
@@ -142,7 +143,7 @@ function startRemoval(
   return removed;
 }
 
-/** Remove on the server once no resync registration runs (sent at once when none does): true once
+/** Remove on the server once no registration runs (sent at once when none does): true once
  *  removed, false on any failure, at the deadline or when the session left. Never rejects. */
 async function removeAfterRegistrations(
   apiClient: ApiClient,

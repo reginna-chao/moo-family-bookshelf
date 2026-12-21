@@ -22,7 +22,9 @@ import {
  *
  * The server is modelled as the set of endpoints it holds (`onServer`): a `push.register` adds its
  * endpoint when it answers, a `push.remove` drops its endpoint. A resync (`usePushResync`, rendered
- * for real) re-registering a stale mark is held mid-PUT to open the race.
+ * for real) re-registering a stale mark is held mid-PUT to open the race. An enable's PUT is waited
+ * for in the same way; those cases, and a resync waiting for another registration, are in
+ * pushRegistrationOrder.test.ts.
  *
  * - The device `unsubscribe()` runs at once, before the server removal starts; with no registration
  *   running the removal is sent in that same synchronous step (`removeAtNextMicrotask`).
@@ -410,7 +412,7 @@ describe("disableDevicePush while a resync registration runs", () => {
   });
 });
 
-describe("disableDevicePush with no resync registration running", () => {
+describe("disableDevicePush with no registration running", () => {
   it("unsubscribes first, then sends the removal in the same synchronous step", async () => {
     const sub = installDevice();
     const seen = { removesAtNextMicrotask: -1 };
