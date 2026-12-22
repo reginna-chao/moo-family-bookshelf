@@ -151,6 +151,17 @@ afterEach(() => {
 });
 
 describe("enforcePerUserRateLimit — KV fallback (no binding configured)", () => {
+  beforeEach(() => {
+    // The KV counter keys on the minute bucket: pin Date (only) to a minute's start so no case
+    // straddles a boundary and starts a fresh counter mid-test.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("should bypass in dev mode without writing to KV", async () => {
     const opts = { userId: "u1", scope: "test", max: 1, windowSec: 60 };
 
