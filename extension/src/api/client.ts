@@ -48,7 +48,7 @@ import type {
 } from "moo-family-bookshelf-shared/api/types";
 import { borrowRequestApi } from "./borrowRequestApi";
 import { publicShelfApi } from "./publicShelfApi";
-import { ApiTransport } from "./transport";
+import { ApiTransport, type GetOptions } from "./transport";
 import {
   sanitizeFamilyMember,
   sanitizeFamilyMembersResponse,
@@ -166,8 +166,8 @@ export class ApiClient {
 
   // --- HTTP helpers ---
 
-  private get<T>(path: string): Promise<ApiResponse<T>> {
-    return this.transport.request(path);
+  private get<T>(path: string, opts?: GetOptions): Promise<ApiResponse<T>> {
+    return this.transport.request(path, undefined, false, opts);
   }
 
   private post<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
@@ -536,7 +536,7 @@ export class ApiClient {
   /** The requests themselves live in `./publicShelfApi`; the methods below keep their names. */
   private readonly publicShelf = publicShelfApi(
     {
-      get: <T>(path: string) => this.get<T>(path),
+      get: (path, opts) => this.get(path, opts),
       post: <T>(path: string, body?: unknown) => this.post<T>(path, body),
       put: <T>(path: string, body?: unknown) => this.put<T>(path, body),
       del: <T>(path: string) => this.del<T>(path),

@@ -1,7 +1,10 @@
 /** 繁體中文 copy for the public-shelf dialog's failures; twin of pwa/src/utils/publicShareMessages.ts.
  *  `ApiError.message` is raw "CODE: english text", so all dialog copy goes through the functions below. */
 
-import { isDefiniteRefusal } from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
+import {
+  WRITE_SERVER_CHANGED_CODE,
+  isDefiniteRefusal,
+} from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
 import { ApiError, AUTH_REFRESH_RATE_LIMITED } from "../api/types";
 import { rateLimitedMessage } from "./verificationMessages";
 
@@ -16,9 +19,9 @@ export const OUTCOME_UNKNOWN_MESSAGE =
 export const LIST_REREAD_NOTICE =
   "有一次變更沒有收到伺服器的確認，書單已經重新讀取，請看一下內容對不對。";
 
-/** On the list, when it was read before earlier writes were done. */
+/** On the list, when it was read before earlier writes were done; the buttons it names are disabled then. */
 export const EARLIER_WRITES_NOTICE =
-  "之前的變更還在儲存，處理完後列表會自動更新。";
+  "之前的變更還在儲存，處理完後列表會自動更新。更新前不能編輯、重新開放或複製連結。";
 
 /** On the list, in place of a card whose reopening was refused, when the shelf is not there any more. */
 export function shelfMissingNotice(title: string): string {
@@ -31,7 +34,7 @@ export function lostEditNotice(title: string): string {
   return `伺服器找不到「${title}」，剛才的修改沒有儲存。`;
 }
 
-/** Codes the public-shelf endpoints return that a user can act on. A `Map` because `code` is
+/** Codes of the public-shelf endpoints, and of the client itself, that a user can act on. A `Map` because `code` is
  *  backend-controlled: an object lookup would resolve `"__proto__"` / `"toString"`. */
 const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["INVALID_TITLE", "書單名稱需為 1 至 60 個字"],
@@ -47,6 +50,10 @@ const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["UNAUTHORIZED", "登入狀態已失效，請重新開啟書櫃"],
   ["FORBIDDEN", "沒有權限操作這個公開書櫃"],
   ["NETWORK_ERROR", "連線失敗，請檢查網路後再試"],
+  [
+    WRITE_SERVER_CHANGED_CODE,
+    "伺服器已更換，這次變更沒有送出。請關閉視窗再重新開啟。",
+  ],
 ]);
 
 /**

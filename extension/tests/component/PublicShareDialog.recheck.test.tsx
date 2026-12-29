@@ -12,6 +12,7 @@ import {
   SHELF_NOT_FOUND_MESSAGE,
 } from "@/dialog/publicShareMessages";
 import {
+  button,
   cardOf,
   chooseExpiry,
   createShelfServer,
@@ -403,26 +404,36 @@ describe("PublicShareDialog · writes an earlier window left", () => {
     expect(reads(server)).toBe(3);
   });
 
-  it.each([
-    { name: "create", open: () => press("建立書單") },
-    { name: "edit", open: () => openEdit("甲") },
-  ])(
-    "leaves the $name screen alone meanwhile, and reads on return",
-    async ({ open }) => {
-      const { server, creation } = await openBesideCreation();
-      await open();
-      typeTitle("打到一半");
+  it("leaves the create screen alone meanwhile, and reads on return", async () => {
+    const { server, creation } = await openBesideCreation();
+    await press("建立書單");
+    typeTitle("打到一半");
 
-      await creation.pass();
-      await settle(5000);
-      expect(titleInput()).toHaveValue("打到一半");
-      expect(reads(server)).toBe(2);
+    await creation.pass();
+    await settle(5000);
+    expect(titleInput()).toHaveValue("打到一半");
+    expect(reads(server)).toBe(2);
 
-      await back();
-      expect(reads(server)).toBe(3);
-      expect(cardOf("新的")).toBeInTheDocument();
-    },
-  );
+    await back();
+    expect(reads(server)).toBe(3);
+    expect(cardOf("新的")).toBeInTheDocument();
+  });
+
+  // This window cannot tell which shelf the write is for, so no card may be acted on.
+  it("opens no edit screen meanwhile: the cards are locked, 建立書單 is not", async () => {
+    const { creation } = await openBesideCreation();
+    const onCard = ["編輯「甲」", "複製「甲」的連結"];
+    for (const name of onCard) expect(button(name)).toBeDisabled();
+    expect(button("建立書單")).toBeEnabled();
+
+    await openEdit("甲");
+    expectScreen("公開書櫃分享");
+
+    await creation.pass();
+    for (const name of onCard) expect(button(name)).toBeEnabled();
+    await openEdit("甲");
+    expectScreen("編輯書單");
+  });
 
   it("reads nothing for a window that was closed as well", async () => {
     const { server, creation, unmount } = await openBesideCreation();
@@ -610,24 +621,43 @@ describe("PublicShareDialog · a doubt outlives a refusal", () => {
 });
 
 describe("PublicShareDialog · a reopening refused on its card", () => {
-  it("still says why on that card after the list was read again", async () => {
-    const { server, unmount } = await openList();
-    const earlier = holdNext(server.updatePublicShelf);
-    await press("重新開放「乙」");
-    unmount();
-    await openDialog(server);
-    await settle(5000);
-    server.updatePublicShelf.mockRejectedValueOnce(limited());
-    await press("重新開放「丙」");
+  // 乙 is stored without an answer, which has the list read again; 丙 is refused.
+  it.each([
+    {
+      name: "before the re-read was due",
+      reopen: async (server: ShelfServer) => {
+        server.updatePublicShelf.mockRejectedValueOnce(limited());
+        loseReply(server.updatePublicShelf);
+        await press("重新開放「丙」");
+        await press("重新開放「乙」");
+      },
+    },
+    {
+      name: "while the re-read waited for it",
+      reopen: async (server: ShelfServer) => {
+        loseReply(server.updatePublicShelf, null);
+        server.updatePublicShelf.mockRejectedValueOnce(limited());
+        await press("重新開放「乙」");
+        await press("重新開放「丙」");
+        await settle(30_000);
+      },
+    },
+  ])(
+    "still says why on that card after the list was read again, refused $name",
+    async ({ reopen }) => {
+      const { server } = await openList();
+      await reopen(server);
+      expect(reads(server)).toBe(1);
+      await settle(WRITE_GAP_MS);
 
-    await earlier.pass();
-    await settle(WRITE_GAP_MS);
-
-    expect(cardOf("乙")).not.toHaveTextContent("已過期");
-    expect(alerts()).toHaveLength(1);
-    expect(within(cardOf("丙")).getByText(LIMITED)).toBeInTheDocument();
-    expect(shown(LIST_REREAD_NOTICE)).toBe(0);
-  });
+      expect(reads(server)).toBe(2);
+      expect(cardOf("乙")).not.toHaveTextContent("已過期");
+      expect(alerts()).toHaveLength(1);
+      expect(within(cardOf("丙")).getByText(LIMITED)).toBeInTheDocument();
+      // Said for 乙 alone: the refusal of 丙 adds no doubt.
+      expect(shown(LIST_REREAD_NOTICE)).toBe(1);
+    },
+  );
 
   it("clears only its own refusal when it is pressed again", async () => {
     const { server } = await openList();
@@ -674,17 +704,12 @@ describe("PublicShareDialog · a reopening refused on its card", () => {
     }
   });
 
-  // Its card was rebuilt by the re-read, so the user could go on to delete the shelf meanwhile.
   it("is not missed as deleted elsewhere after the user deleted it here", async () => {
     const { server } = await openList();
-    const first = holdNext(server.updatePublicShelf);
-    const second = holdNext(server.updatePublicShelf);
-    await press("重新開放「丙」");
+    server.updatePublicShelf.mockRejectedValueOnce(limited());
     await press("重新開放「乙」");
-    await first.fail(lost());
-    await settle(5000);
+    expect(within(cardOf("乙")).getByText(LIMITED)).toBeInTheDocument();
     await openEdit("乙");
-    await second.fail(limited());
 
     await press("刪除書單");
     await press("確定刪除");

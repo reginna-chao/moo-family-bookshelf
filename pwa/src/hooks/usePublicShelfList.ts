@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  issuesOnReopen,
   LOADING_LIST,
   NO_ISSUES,
   readPublicShelfList,
   withDoubt,
-  withoutRefusal,
+  withReopenResult,
   type PublicShelfIssues,
   type PublicShelfListState,
 } from "moo-family-bookshelf-shared/publicShelf/listState";
@@ -44,6 +45,8 @@ export interface PublicShelfListControls
   /** The edit screen was left with an edit lost, as this shelf turned out to be missing. Ignored while
    *  the shelf is in doubt: the server may hold that edit, and `inDoubt` has its own notice. */
   noteLostEdit: (shelf: PublicShelf) => void;
+  /** Shelves whose `reopen` has not ended yet; their cards must offer neither it nor the edit screen. */
+  reopening: readonly string[];
   /** From a card. Never rejects: the outcome is in the list, `inDoubt` or `refusedReopens`. */
   reopen: (shelf: PublicShelf) => Promise<void>;
 }
@@ -54,8 +57,8 @@ export interface PublicShelfListControls
  * All four writes go through the page's one `publicShelfWriteQueue` and reject
  * to the caller on failure; the list only changes on a confirmed reply, and is
  * `outdated` once a write may have changed the server without one. A write
- * already queued is still sent after the window closes, and then sets no state
- * (docs/architecture.md → 公開書櫃設定的寫入).
+ * already queued is still sent after the window closes, to the same server or
+ * not at all, and sets no state (docs/architecture.md → 公開書櫃設定的寫入).
  */
 export function usePublicShelfList({
   userId,
@@ -63,6 +66,7 @@ export function usePublicShelfList({
 }: UsePublicShelfListParams): PublicShelfListControls {
   const [state, setState] = useState(LOADING_LIST);
   const [issues, setIssues] = useState(NO_ISSUES);
+  const [reopening, setReopening] = useState<readonly string[]>([]);
   /** The account whose replies may set state; `null` once unmounted, another symbol once it changed. */
   const sessionRef = useRef<symbol | null>(null);
   /** Counts what made the list outdated, so a read can tell that it began too early. */
@@ -113,6 +117,7 @@ export function usePublicShelfList({
     return () => {
       sessionRef.current = null;
       setIssues(NO_ISSUES);
+      setReopening([]);
     };
   }, [load]);
 
@@ -136,10 +141,6 @@ export function usePublicShelfList({
           }));
           // A second creation says nothing about whether the first one worked.
           if (shelfId !== null) setIssues((p) => withDoubt(p, shelfId, false));
-          if (shelfId !== null && removedIdsRef.current.has(shelfId)) {
-            // Deleted here, so its card must not be missed as if it were deleted elsewhere.
-            setIssues((prev) => withoutRefusal(prev, shelfId));
-          }
         }
         return result;
       } catch (e) {
@@ -161,13 +162,8 @@ export function usePublicShelfList({
 
   const reopen = async ({ shelfId, title, expiresDays }: PublicShelf) => {
     const session = sessionRef.current;
-    const listed = new Set(state.shelves.map((s) => s.shelfId));
-    listed.delete(shelfId);
-    // Another card keeps its refusal; everything else on the list was seen by now.
-    setIssues((prev) => ({
-      ...NO_ISSUES,
-      refusedReopens: prev.refusedReopens.filter((r) => listed.has(r.shelfId)),
-    }));
+    setReopening((prev) => [...prev, shelfId]);
+    setIssues((prev) => issuesOnReopen(prev, shelfId, state.shelves));
     let message = "";
     try {
       await writes.update(shelfId, { expiresDays });
@@ -175,18 +171,15 @@ export function usePublicShelfList({
       message = publicShelfRefusalMessage(e, "重新開放失敗");
     }
     if (sessionRef.current !== session) return;
-    setIssues((prev) => {
-      const others = withoutRefusal(prev, shelfId);
-      if (!message) return others;
-      const refused = { shelfId, title, message };
-      return { ...others, refusedReopens: [...others.refusedReopens, refused] };
-    });
+    setReopening((prev) => prev.filter((id) => id !== shelfId));
+    setIssues((prev) => withReopenResult(prev, { shelfId, title, message }));
   };
 
   return {
     ...state,
     ...issues,
     ...writes,
+    reopening,
     reopen,
     reload: load,
     noteLostEdit: ({ shelfId, title }) =>

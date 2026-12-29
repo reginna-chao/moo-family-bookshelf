@@ -53,6 +53,10 @@ describe("publicShelfErrorMessage", () => {
     ["UNAUTHORIZED", "登入狀態已失效，請重新登入"],
     ["FORBIDDEN", "沒有權限操作這個公開書櫃"],
     ["NETWORK_ERROR", "連線失敗，請檢查網路後再試"],
+    [
+      "WRITE_SERVER_CHANGED",
+      "伺服器已更換，這次變更沒有送出。請關閉視窗再重新開啟。",
+    ],
   ])("maps %s to its 繁體中文 wording", (code, expected) => {
     expect(
       publicShelfErrorMessage(
@@ -206,6 +210,14 @@ describe("publicShelfSaveErrorMessage", () => {
     );
   });
 
+  it("adds no suffix to the copy for WRITE_SERVER_CHANGED, which says it was not sent", () => {
+    expect(
+      publicShelfSaveErrorMessage(
+        new ApiError("WRITE_SERVER_CHANGED", "not sent"),
+      ),
+    ).toBe("伺服器已更換，這次變更沒有送出。請關閉視窗再重新開啟。");
+  });
+
   it("states the divergence alongside the rate-limit countdown", () => {
     expect(
       publicShelfSaveErrorMessage(
@@ -250,7 +262,7 @@ describe("standalone notices", () => {
 
   it("pins the copy for a list read before earlier writes were done", () => {
     expect(EARLIER_WRITES_NOTICE).toBe(
-      "之前的變更還在儲存，處理完後列表會自動更新。",
+      "之前的變更還在儲存，處理完後列表會自動更新。更新前不能編輯、重新開放或複製連結。",
     );
   });
 

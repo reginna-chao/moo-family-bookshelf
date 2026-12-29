@@ -24,6 +24,10 @@ import { PublicShareDialog } from "@/components/PublicShareDialog";
 export const USER_ID = "a".repeat(64);
 const DAY_MS = 86_400_000;
 
+/** The server every fake client is on until a test moves it. */
+export const SERVER_A = "https://a.example.com";
+export const SERVER_B = "https://b.example.com";
+
 /** The least time between one write's reply and the next write (`KV_WRITE_GAP_MS`), as a literal. */
 export const WRITE_GAP_MS = 1100;
 
@@ -139,6 +143,7 @@ export function createShelfServer({
 }: ShelfServerOptions = {}) {
   let stored = [...shelves];
   let created = 0;
+  let endpoint = SERVER_A;
 
   const change = (shelfId: string, next: (s: PublicShelf) => PublicShelf) => {
     const shelf = stored.find((s) => s.shelfId === shelfId);
@@ -149,6 +154,10 @@ export function createShelfServer({
   };
 
   const api = {
+    getEndpoint: () => endpoint,
+    setEndpoint: (url: string) => {
+      endpoint = url;
+    },
     listPublicShelves: vi.fn(async () =>
       maxShelves === null
         ? { shelves: stored }
@@ -194,6 +203,46 @@ export type ShelfServer = ReturnType<typeof createShelfServer>;
 /** The link the dialog shows for a share token. */
 export function publicUrl(token: string): string {
   return `${window.location.origin}/public/${token}`;
+}
+
+/** One request that reached the fetch of `serveOverFetch`. */
+export interface SentRequest {
+  method: string;
+  url: string;
+  /** The `Authorization` header, `null` when the request carried none. */
+  token: string | null;
+}
+
+/**
+ * Answer a real `ApiClient` out of `server`, whichever host it calls, so
+ * `holdNext` on the server's mocks also holds a real request. Returns the
+ * requests received so far; the caller ends it with `vi.unstubAllGlobals()`.
+ */
+export function serveOverFetch(server: ShelfServer): SentRequest[] {
+  const requests: SentRequest[] = [];
+  const answer = async (method: string, path: string, body: string) => {
+    const [, , , user, resource, shelfId] = path.split("/");
+    if (resource === "books") return server.getPersonalBooks();
+    if (method === "GET") return { data: await server.listPublicShelves() };
+    if (method === "PUT") {
+      const update = JSON.parse(body) as UpdatePublicShelfBody;
+      return { data: await server.updatePublicShelf(user, shelfId, update) };
+    }
+    if (method === "POST" && shelfId === undefined) {
+      const creation = JSON.parse(body) as CreatePublicShelfBody;
+      return { data: await server.createPublicShelf(user, creation) };
+    }
+    throw new Error(`serveOverFetch has no route for ${method} ${path}`);
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    const headers = new Headers(init.headers);
+    requests.push({ method, url, token: headers.get("Authorization") });
+    return Response.json(
+      await answer(method, new URL(url).pathname, String(init.body)),
+    );
+  });
+  return requests;
 }
 
 /** Hold a mock's next call until the test answers it: `pass` runs the mock's own implementation,
@@ -242,10 +291,10 @@ export function loseReply<Args extends unknown[], R>(
 /** Render the dialog on the list screen, its first load settled. */
 export async function openDialog(server: Pick<ShelfServer, "client">) {
   const onClose = vi.fn();
-  const ui = (id: string) => (
+  const ui = (id: string, client = server.client) => (
     <PublicShareDialog
       userId={id}
-      apiClient={server.client}
+      apiClient={client}
       defaultDisplayName="小明"
       onClose={onClose}
     />
@@ -257,6 +306,10 @@ export async function openDialog(server: Pick<ShelfServer, "client">) {
     unmount: view.unmount,
     switchUser: async (id: string) => {
       view.rerender(ui(id));
+      await settle();
+    },
+    switchClient: async (client: ApiClient) => {
+      view.rerender(ui(USER_ID, client));
       await settle();
     },
   };

@@ -57,8 +57,10 @@ export function PublicShareScreens({
   const isMounted = useIsMounted();
   const { status, shelves, books, canPick, reload } = list;
 
+  // Not while the shelf may be stale: a new client reloads the list with this screen still open.
   const edited =
     screen.name === "edit" &&
+    !list.savingEarlier &&
     shelves.find((shelf) => shelf.shelfId === screen.shelfId);
   const onList = screen.name !== "create" && !edited;
   /** Outdated cards are never shown as they are, only read again; 重試 is what follows a failed read. */
@@ -167,7 +169,9 @@ export function PublicShareScreens({
             books={books}
             maxShelves={list.maxShelves}
             canPick={canPick}
+            locked={list.savingEarlier}
             freshShelfId={listScreen.freshShelfId}
+            reopening={list.reopening}
             refusedReopens={list.refusedReopens}
             linkFor={linkFor}
             onCreate={() => leaveFor({ name: "create" })}

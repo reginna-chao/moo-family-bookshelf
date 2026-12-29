@@ -20,6 +20,7 @@ import { unwrap, unwrapVoid } from "./envelopeHelpers";
 import type { HttpVerbs } from "./httpVerbs";
 
 export interface PublicShelfApi {
+  /** Never answers with a read that was already under way: that one may predate a write. */
   list(userId: string): Promise<PublicShelfList>;
   create(
     userId: string,
@@ -43,7 +44,9 @@ export function publicShelfApi(
   return {
     async list(userId) {
       assertHexId(userId, "userId");
-      const res = await http.get<unknown>(`/api/user/${userId}/public-shelf`);
+      const res = await http.get<unknown>(`/api/user/${userId}/public-shelf`, {
+        fresh: true,
+      });
       return sanitizePublicShelfListText(checkPublicShelfList(unwrap(res)));
     },
     async create(userId, body) {

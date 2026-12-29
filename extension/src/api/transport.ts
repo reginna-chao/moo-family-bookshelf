@@ -1,6 +1,10 @@
 /** HTTP layer of `ApiClient`: sends a token only to the server that issued it, and runs the staged
  *  refresh on a 401. See docs/architecture.md → 認證更新與冷卻 and → API client 的回應處理. */
 
+import {
+  InflightGets,
+  type GetOptions,
+} from "moo-family-bookshelf-shared/api/inflightGets";
 import { readEnvelope } from "moo-family-bookshelf-shared/api/readEnvelope";
 import {
   doRefreshToken,
@@ -12,8 +16,11 @@ import { TokenSession } from "./tokenBinding";
 import type { ApiResponse } from "./types";
 import {
   rateLimitedFailure,
+  serverLeftFailure,
   unauthorizedFailure,
 } from "./unauthorizedResponse";
+
+export type { GetOptions };
 
 export interface TransportCallbacks {
   /** Read when a refresh starts. */
@@ -26,8 +33,7 @@ export class ApiTransport {
   private baseUrl: string;
   private callbacks: TransportCallbacks;
   private session = new TokenSession();
-  /** In-flight GET request deduplication map: URL -> Promise */
-  private inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
+  private inflightGets = new InflightGets();
 
   constructor(baseUrl: string, callbacks: TransportCallbacks) {
     this.baseUrl = baseUrl;
@@ -64,24 +70,19 @@ export class ApiTransport {
     init?: RequestInit,
     /** When true, skip 401 interception to prevent infinite loops */
     skipRefresh = false,
+    opts?: GetOptions,
   ): Promise<ApiResponse<T>> {
     const method = init?.method?.toUpperCase() ?? "GET";
     const server = this.baseUrl;
     const url = `${server}${path}`;
 
-    // Deduplicate concurrent GET requests to the same URL
     if (method === "GET" && !skipRefresh) {
-      const existing = this.inflightGets.get(url);
-      if (existing) {
-        return existing as Promise<ApiResponse<T>>;
-      }
-      const promise = this.doRequest<T>(server, url, init, skipRefresh);
-      this.inflightGets.set(url, promise as Promise<ApiResponse<unknown>>);
-      try {
-        return await promise;
-      } finally {
-        this.inflightGets.delete(url);
-      }
+      return this.inflightGets.share(url, opts, () =>
+        // A fresh GET may have waited; nothing goes to a server this client has since left.
+        server === this.baseUrl
+          ? this.doRequest<T>(server, url, init)
+          : Promise.resolve(serverLeftFailure()),
+      );
     }
 
     return this.doRequest<T>(server, url, init, skipRefresh);

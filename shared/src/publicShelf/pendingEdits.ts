@@ -10,8 +10,12 @@ import {
   type PublicShelfUpdate,
 } from "./diff";
 
+/** `ApiError.code` of a write that was never sent, because the client had moved to another server by its
+ *  turn. Client-side only: no server returns it. */
+export const WRITE_SERVER_CHANGED_CODE = "WRITE_SERVER_CHANGED";
+
 /** The codes the four write routes refuse with, none leaving anything stored (a 401 from the account-deletion
- *  guard wipes it). The last is the Extension's own: a 401 whose token refresh is on cooldown. */
+ *  guard wipes it). The last two are made by the client; `AUTH_REFRESH_…` = a 401 with its refresh on cooldown. */
 const REFUSAL_CODES: ReadonlySet<string> = new Set([
   "INVALID_USER_ID",
   "INVALID_SHELF_ID",
@@ -31,6 +35,7 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   "PAYLOAD_TOO_LARGE",
   "RATE_LIMITED",
   "AUTH_REFRESH_RATE_LIMITED",
+  WRITE_SERVER_CHANGED_CODE,
 ]);
 
 /**

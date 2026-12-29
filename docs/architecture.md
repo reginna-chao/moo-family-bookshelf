@@ -1112,6 +1112,9 @@ token 有效 90 天（`worker/src/kv/schema.ts` 的 `TOKEN_TTL_SECONDS`）；PIN
 
 `pwa/src/api/client.ts`（`unwrap`／`unwrapVoid`／`sanitizeEnvelope`／`throwOnError` 在 `pwa/src/api/envelopeHelpers.ts`）：
 
+- **同時送出的 GET 共用一個請求**（兩端的 transport 都用 `shared/src/api/inflightGets.ts` 的 `InflightGets`）：網址相同的 GET 還沒回應時，後來的呼叫拿同一個回應，一個 GET 結束只移除自己那一筆。遇到 401 要換 token 時整份清空，之後的 GET 不會共用清空前送出的請求。
+  - **`fresh`（`GetOptions`）不共用已經送出的 GET**：先等它結束、不採用它的回應，再送新的；等待期間若已有別的 GET 送出就共用那一個，它一定晚於這次呼叫。用在不能拿到舊資料的讀取：公開書單清單（`publicShelfApi` 的 `list`，兩端都固定帶 `fresh`，理由見〈公開書櫃設定的寫入〉）與 PWA 點借閱通知時的借閱清單（`listBorrowRequests`）。
+  - Extension 的 `fresh` 等待期間 client 換了伺服器時，這個 GET 不會送出，回 `NETWORK_ERROR`（`serverLeftFailure`）：網址是呼叫當時的伺服器，那台已經離開，新的伺服器則不是這次呼叫的對象。
 - **沒有 body 的成功**：`DELETE /api/user/:id/public-shelf/:shelfId` 是這個 API 唯一不帶 body 的回應（204，RFC 9110 §15.3.5）。`response.json()` 遇到空 body 會拋 SyntaxError，呼叫端分不出它和真正的網路失敗——被拒的撤銷曾經因此被讀成「已刪除」。所以 `readEnvelope` 把 204 解析成空信封（它只有一份，在 `shared/src/api/readEnvelope.ts`，兩端 client 都 import 它），其他回應照舊解析（格式錯誤的仍會拋錯）。只放行這一個狀態碼：API 從不回 205，放寬只會讓惡意後端可以把空 body 讀成確認成功；304 屬於 `!response.ok`，本來就走錯誤路徑。`unwrapVoid` 不要求 `data`，否則每個成功的 204 都會變成假的 `EMPTY_RESPONSE`。
 - **`throwOnError` 是所有 `ApiError` 的唯一出口**，錯誤文字在這裡統一處理，而不是在每個呼叫處各做一次。`code`／`message` 宣告為 `string`，實際上來自 `response.json()` 的直接轉型，後端又可以自架。`JSON.parse` 真的能產生 `{"toString":null,"valueOf":null}` 這種值，它會讓建構子的 ``super(`${code}: ${message}`)`` 拋出 TypeError，`ApiError` 根本建不起來：`err instanceof ApiError` 變成 false，需要 `code` 與 `retryAfter` 的在地化 429 退避分支被跳過，畫面改顯示英文的 TypeError。處理這兩個會被插入字串的欄位，保住的是錯誤的身分，而不只是措辭。`retryAfter` 原樣傳入，建構子自己會檢查。
 - **`getPublicShelf`**（實作在 `pwa/src/api/publicShelfFetch.ts` 的 `fetchPublicShelf`）不經 `readEnvelope`，自己直接轉型回應：
@@ -1129,7 +1132,9 @@ token 有效 90 天（`worker/src/kv/schema.ts` 的 `TOKEN_TTL_SECONDS`）；PIN
 
 **讀取**（`usePublicShelfList`）
 
-- 每次讀取（開啟視窗、「重試」、下一段的重新讀取）都先等 `publicShelfWriteQueue.idle()`，最多 5 秒，再同時讀清單與個人書單（`shared/src/publicShelf/listState.ts` 的 `readPublicShelfList`）。上次關閉視窗時可能還有寫入沒送完，先讀會讀到寫入前的清單。5 秒到了還沒送完（`idle` 回 `false`）就照樣讀取，列表上方說明之前的變更還在儲存。
+- 每次讀取（開啟視窗、「重試」、下一段的重新讀取）都先等 `publicShelfWriteQueue.idle()`，最多 5 秒，再同時讀清單與個人書單（`shared/src/publicShelf/listState.ts` 的 `readPublicShelfList`）。上次關閉視窗時可能還有寫入沒送完，先讀會讀到寫入前的清單。5 秒到了還沒送完（`idle` 回 `false`）就照樣讀取，並標記 `savingEarlier`。
+- **清單不共用更早送出的 GET**（`listPublicShelves` 固定帶 `fresh`，見〈API client 的回應處理〉）：前一個視窗在 5 秒後送出的清單請求，可能是寫入之前送的、到現在還沒回應。這時寫入已經成功、序列也空了，新視窗如果共用那個請求，就會把寫入前的範圍當成最新的顯示，不鎖卡片，也不會再讀。個人書單照常共用（`getPersonalBooks`）：四種寫入都不改書籍資料，共用的回應不會因此過時。
+- **`savingEarlier` 期間不能操作卡片**：卡片上的範圍與連結可能是寫入前的，所以「編輯」「複製連結」「重新開放」都停用（`PublicShareList` 的 `locked`），列表上方說明原因（`EARLIER_WRITES_NOTICE`）；編輯畫面也不會開啟，包括換了 `ApiClient` 而重新載入清單時原本開著的那一個。「建立書單」不看卡片內容，照常可用。那些寫入都結束後（每個最多等 30 秒）清單會標成過時，在列表畫面就馬上重新讀取，按鈕恢復；人在建立畫面時，回到列表才讀。
 - `getPersonalBooks` 失敗時回傳 `{ error }`，不會拋錯，所以要先檢查 `error`；兩個讀取有一個失敗就是載入失敗，不能當成沒有書。
 - 清單回應沒有 `maxShelves` 代表伺服器還不支援多份書單（`readMaxShelves` 回 `null`）：只能有一份，畫面不提供自選書籍，也不送 `selectionMode` 與 `bookIds`。舊伺服器會忽略這兩個欄位，結果是公開所有已開放的書。
 
@@ -1138,24 +1143,31 @@ token 有效 90 天（`worker/src/kv/schema.ts` 的 `TOKEN_TTL_SECONDS`）；PIN
 畫面上的清單只跟著伺服器的回應更新，所以伺服器改了卻沒有回應時，清單就是舊的。最嚴重的情況是自選改成「所有已開放的書」的回應遺失：連結已經公開全部，卡片卻還寫著自選 1 本。
 
 - 三件事會讓清單過時：這個視窗的四種寫入有一個結果不明（在 `usePublicShelfList` 的 `write` 統一記錄，見下方的 `isDefiniteRefusal`）；伺服器回 `SHELF_NOT_FOUND`，代表那份書單已經在別處刪除；或是讀取前沒等完的寫入終於結束，不論成功、失敗或逾時。
-- 只有列表畫面會重新讀取（`PublicShareScreens` 的 `mustReread`）：正在看列表就馬上讀，在建立或編輯畫面則等回到列表才讀，不打斷輸入。過時的卡片不會顯示：讀取時顯示「載入中」，讀取失敗顯示錯誤與「重試」，不會自己再試。沒有輪詢，每件事最多觸發一次自動讀取。
+- 只有列表畫面會重新讀取（`PublicShareScreens` 的 `mustReread`）：正在看列表就馬上讀，在建立或編輯畫面則等回到列表才讀，不打斷輸入。編輯畫面等得起，是因為 `savingEarlier` 期間進不去：編輯途中清單過時，只會是這個視窗自己的寫入造成的，那份書單不確定時由 `inDoubt` 提醒。過時的卡片不會顯示：讀取時顯示「載入中」，讀取失敗顯示錯誤與「重試」，不會自己再試。沒有輪詢，每件事最多觸發一次自動讀取。
 - 只有在事件之後才開始、而且成功的讀取，才會清除過時的標記。讀取途中又發生事件（`outdatedCountRef` 變了），那次的結果不顯示，讀完再讀一次。同一個視窗已確認刪除的書單，讀到也不列出（`removedIdsRef`）。
 - **結果不明的書單只記在一個地方**（`usePublicShelfList` 的 `inDoubt`，存書單 id，建立書單則存 `null`）。編輯與建立畫面據此顯示 `OUTCOME_UNKNOWN_MESSAGE`，只顯示一次；`usePublicShelfEditor` 與 `usePublicShelfLinkActions` 只管被明確拒絕的原因，兩種訊息可以同時出現。
   - 編輯畫面上，這則訊息平常在表單最上方。最後一次寫入是「重設網址」或刪除書單、而且結果不明時，改放在公開連結那一區的按鈕旁邊（`usePublicShelfLinkActions` 的 `unanswered`），因為在小螢幕上按那兩個按鈕時，最上方已經捲出畫面。之後又送出別的寫入，就移回最上方。
   - 只有帶回那份書單的回應（儲存名稱、期限、書籍，或重設網址成功）或確認刪除，才會清掉。被拒絕、再按一次、「放棄修改」、挑書畫面的「取消」都不會清。第二次建立成功也不能說明第一次有沒有成功，所以不清 `null`。
   - 比結果不明的寫入更早送出的寫入，回應不會被誤認成確認：序列一次只送一個，前一個有回應或逾時之後才送下一個，逾時之後才到的回應會被忽略。
   - 重新讀取後 `inDoubt` 還有內容，列表上方就請使用者看一下內容，留到使用者按建立、編輯、重新開放，或關閉視窗為止。前一個視窗的寫入結束後的重新讀取不顯示這則提示，這個視窗也不知道那個寫入的結果。
-- 卡片的「重新開放」被明確拒絕時，原因記在 `refusedReopens`，重新讀取後仍顯示在那張卡片上，留到同一張卡片再按一次「重新開放」，或按建立、編輯、關閉視窗為止。重新讀取後卡片已經不在，就改在列表上方說找不到那份書單；如果是在這個視窗刪除的，刪除確認後就清掉這筆記錄，不顯示。
+- **卡片的「重新開放」還沒結束時，書單 id 記在 `usePublicShelfList` 的 `reopening`**：卡片據此顯示「重新開放中…」，並停用「重新開放」與「編輯」。不能記在卡片裡：去建立畫面再返回，卡片會重新掛載，按鈕就恢復可用，同一個請求會送兩次，也能用舊的內容進編輯畫面。成功、被拒絕、結果不明（包括逾時）都會移除；換帳號或換 `ApiClient` 時整份清空，舊的寫入之後結束也不影響新的內容。
+- 卡片的「重新開放」被明確拒絕時，原因記在 `refusedReopens`，重新讀取後仍顯示在那張卡片上，留到同一張卡片再按一次「重新開放」，或按建立、編輯、關閉視窗為止。重新讀取後卡片已經不在，就改在列表上方說找不到那份書單。在這個視窗刪除的不會這樣顯示：重新開放結束前進不了編輯畫面，結束後按「編輯」就清掉了這筆記錄。
 - **已接受的殘餘風險**：請求逾時後不會取消，如果它在重新讀取之後才寫進伺服器，畫面要到下次開啟視窗才會更新；如果它在同一份書單的下一個回應之後才寫進伺服器，`inDoubt` 已經清掉，編輯畫面不會提醒，回到列表時的重新讀取才看得到。KV 跨地區有約 60 秒的讀取快取，重新讀取也可能讀到舊的值。
+- **已接受的殘餘風險**（Extension）：使用者確認了「關閉公開分享」或「重設網址」，寫入還在排隊就關閉視窗，又在輪到它之前切換家庭伺服器或離開家庭，那個寫入不會送出（見下方「寫入只送到視窗開啟時的伺服器」）。視窗已經關閉，沒有任何提示，舊連結在原本的伺服器上仍然打得開。
 
 **寫入順序**
 
 - 建立、修改、重設、刪除都排進 `shared/src/publicShelf/writeQueue.ts` 的同一個序列：一次一個，前一個收到回應後至少隔 1.1 秒，前一個失敗不擋下一個。所有書單存在 KV 的同一個值裡，每次都整份讀出再寫回，同時送出會互相覆蓋；KV 的同一個 key 每秒也只能寫一次。
-- 關閉視窗不會取消已排隊的寫入：使用者已確認的刪除或重設一定要送出。視窗關閉或換帳號之後才收到的結果不再更新畫面（`sessionRef`、`useIsMounted`）。
+- 只要伺服器沒換，關閉視窗不會取消已排隊的寫入：使用者已確認的刪除或重設一定要送出。視窗關閉或換帳號之後才收到的結果不再更新畫面（`sessionRef`、`useIsMounted`）。
+- **寫入只送到視窗開啟時的伺服器**：`publicShelfWrites`（`shared/src/publicShelf/listWrites.ts`）綁定帳號與 `ApiClient` 時記下 `getEndpoint()`，輪到送出時再比對一次，不同就不送，拋出代碼為 `WRITE_SERVER_CHANGED_CODE` 的 `ApiError`。Extension 的 `ApiClient` 由 `extension/src/dialog/App.tsx` 的 `App` 建立，Dialog 開著的期間共用同一個；整個頁面共用的是寫入序列。切換家庭伺服器或離開家庭會改掉這個 `ApiClient` 的位址，而請求送出時才讀位址；不比對的話，排隊中的書單名稱與書籍 id 會送到另一台伺服器。
+  - 整個 Dialog 關閉後再打開，會有新的 `ApiClient`；之前排隊中的寫入仍由舊的那一個送到原本的伺服器，不受新 Dialog 切換伺服器影響。
+  - 這個錯誤屬於明確的拒絕（`isDefiniteRefusal`）：確定沒送出，不進 `inDoubt`，清單也不算過時。視窗還開著就顯示「伺服器已更換」的訊息，請使用者關閉視窗再開；重新開啟才會綁定新的伺服器。
+  - 只比對伺服器位址，不比對 token：同一個帳號更新 token 不影響排隊中的寫入。
+  - PWA 每個登入工作階段各有一個 `ApiClient`（`useSessionApiClient`），`pwa/src` 裡沒有呼叫 `setEndpoint` 的地方，所以這個檢查在 PWA 不會觸發；舊工作階段排隊中的寫入仍由舊的 `ApiClient` 送到原本的伺服器。
 - 建立書單送出後、收到結果前，「返回」按了沒有作用（`aria-disabled`，焦點留在按鈕上）：先離開的話，看不到建立失敗，也不知道還在建立，容易再建一份，多出一個公開連結。成功會自己回到清單；失敗留在建立畫面並顯示原因，「返回」恢復作用。結果不明時，訊息請使用者先返回列表，列表重新讀取後就看得到書單有沒有建好；如果不返回、直接再按一次「建立書單」，前一次其實已經成功，就會多出一份。按 X 或 Esc 仍然馬上關閉。
 - 修改輪到送出時，若書單已在同一個視窗被刪除就不送，`update` 回 `null`。刪除記在排隊的寫入裡面（`removedIdsRef`），下一個寫入一定看得到。
 - 寫入 30 秒沒有回應會拋出 `WriteTimeoutError`。逾時和其他結果不明的寫入都顯示同一句 `OUTCOME_UNKNOWN_MESSAGE`（卡片的「重新開放」例外，列表會馬上重新讀取並顯示提示）：不確定有沒有成功，返回列表會重新讀取。不說失敗，因為伺服器可能已經存了。
-- 只有明確的拒絕才確定沒有存（`isDefiniteRefusal`，列出四種寫入的 API 回了就代表沒有存下來的錯誤代碼）。沒有回應、連線失敗、回應讀不懂、5xx 與不認得的代碼都當作結果不明。
+- 只有明確的拒絕才確定沒有存（`isDefiniteRefusal`，列出四種寫入的 API 回了就代表沒有存下來的錯誤代碼，加上用戶端自己產生的 `AUTH_REFRESH_RATE_LIMITED` 與 `WRITE_SERVER_CHANGED_CODE`）。沒有回應、連線失敗、回應讀不懂、5xx 與不認得的代碼都當作結果不明。
 
 **名稱與期限的自動儲存**（`usePublicShelfEditor`）
 

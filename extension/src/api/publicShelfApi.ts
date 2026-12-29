@@ -9,6 +9,7 @@ import {
   sanitizePublicShelfListText,
   sanitizePublicShelfResultText,
 } from "moo-family-bookshelf-shared/api/entityText";
+import type { GetOptions } from "moo-family-bookshelf-shared/api/inflightGets";
 import type {
   ApiResponse,
   CreatePublicShelfBody,
@@ -19,7 +20,7 @@ import type {
 
 /** The HTTP verbs of the `ApiClient` these requests are sent through. */
 export interface PublicShelfVerbs {
-  get<T>(path: string): Promise<ApiResponse<T>>;
+  get<T>(path: string, opts?: GetOptions): Promise<ApiResponse<T>>;
   post<T>(path: string, body?: unknown): Promise<ApiResponse<T>>;
   put<T>(path: string, body?: unknown): Promise<ApiResponse<T>>;
   del<T>(path: string): Promise<ApiResponse<T>>;
@@ -32,6 +33,7 @@ export interface PublicShelfEnvelope {
 }
 
 export interface PublicShelfApi {
+  /** Never answers with a read that was already under way: that one may predate a write. */
   list(userId: string): Promise<PublicShelfList>;
   create(
     userId: string,
@@ -55,7 +57,9 @@ export function publicShelfApi(
 ): PublicShelfApi {
   return {
     async list(userId) {
-      const res = await http.get<unknown>(`/api/user/${userId}/public-shelf`);
+      const res = await http.get<unknown>(`/api/user/${userId}/public-shelf`, {
+        fresh: true,
+      });
       return sanitizePublicShelfListText(checkPublicShelfList(unwrap(res)));
     },
     async create(userId, body) {

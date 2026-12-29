@@ -17,13 +17,16 @@ export interface PublicShareCardProps {
   shelf: PublicShelf;
   books: BookEntry[];
   link: string;
+  /** What the card shows may be out of date, so its buttons are off. */
+  locked: boolean;
   /** Just created: marked until the user leaves the list. */
   fresh: boolean;
+  /** Its reopening has not ended yet; the caller keeps track, because this card may be unmounted meanwhile. */
+  reopening: boolean;
   /** Why its last reopening was refused, or `""`. */
   refusal: string;
   onEdit: () => void;
-  /** Never rejects. */
-  onReopen: () => Promise<void>;
+  onReopen: () => void;
 }
 
 /** Why the public page shows no book at all; asked only when it shows none. */
@@ -48,13 +51,14 @@ export function PublicShareCard({
   shelf,
   books,
   link,
+  locked,
   fresh,
+  reopening,
   refusal,
   onEdit,
   onReopen,
 }: PublicShareCardProps) {
   const [copied, markCopied] = useTimedFlag(2000);
-  const [reopening, setReopening] = useState(false);
   const [copyError, setCopyError] = useState("");
   const isMounted = useIsMounted();
 
@@ -74,12 +78,6 @@ export function PublicShareCard({
         setCopyError("複製失敗，請按「編輯」，手動選取裡面的連結");
       }
     }
-  };
-
-  const handleReopen = async () => {
-    setReopening(true);
-    await onReopen();
-    if (isMounted()) setReopening(false);
   };
 
   return (
@@ -126,8 +124,8 @@ export function PublicShareCard({
             <button
               type="button"
               aria-label={`重新開放「${title}」`}
-              onClick={() => void handleReopen()}
-              disabled={reopening}
+              onClick={onReopen}
+              disabled={locked || reopening}
               className="moo-button moo-button--xs"
             >
               <RefreshCw size={14} aria-hidden="true" />
@@ -139,6 +137,7 @@ export function PublicShareCard({
               type="button"
               aria-label={copied ? undefined : `複製「${title}」的連結`}
               onClick={() => void handleCopy()}
+              disabled={locked}
               className={
                 copied
                   ? "moo-button moo-button--outline-success moo-button--xs"
@@ -157,7 +156,7 @@ export function PublicShareCard({
             type="button"
             aria-label={`編輯「${title}」`}
             onClick={onEdit}
-            disabled={reopening}
+            disabled={locked || reopening}
             className="moo-button moo-button--ghost moo-button--xs"
           >
             <Pencil size={14} aria-hidden="true" />

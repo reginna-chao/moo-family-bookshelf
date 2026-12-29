@@ -1,16 +1,19 @@
 /** The four writes of the public-shelf dialog's list hook, declared once for both twins: which request each
  *  one sends, and what its confirmed reply does to the list. */
 
-import type {
-  CreatePublicShelfBody,
-  PublicShelf,
-  UpdatePublicShelfBody,
+import {
+  ApiError,
+  type CreatePublicShelfBody,
+  type PublicShelf,
+  type UpdatePublicShelfBody,
 } from "../api/types";
+import { WRITE_SERVER_CHANGED_CODE } from "./pendingEdits";
 
 type ShelfReply = Promise<{ shelf: PublicShelf }>;
 
-/** The four requests, as each app's `ApiClient` offers them. */
+/** The four requests and the server they go to, as each app's `ApiClient` offers them. */
 export interface PublicShelfWriteClient {
+  getEndpoint(): string;
   createPublicShelf(userId: string, body: CreatePublicShelfBody): ShelfReply;
   updatePublicShelf(
     userId: string,
@@ -47,13 +50,32 @@ function replaceShelf(
   return shelves.map((s) => (s.shelfId === updated.shelfId ? updated : s));
 }
 
-/** Bind the four writes to an account. A confirmed deletion adds its id to `removedIds`. */
+/**
+ * Bind the four writes to an account and to the server `client` is on now. A
+ * write whose turn comes once the client is on another server is not sent and
+ * rejects with `WRITE_SERVER_CHANGED_CODE`. A confirmed deletion adds its id to
+ * `removedIds`.
+ */
 export function publicShelfWrites(
   client: PublicShelfWriteClient,
   userId: string,
-  write: WriteShelf,
+  writeInTurn: WriteShelf,
   removedIds: Set<string>,
 ): PublicShelfWrites {
+  const endpoint = client.getEndpoint();
+  const write: WriteShelf = (shelfId, send, apply) =>
+    writeInTurn(
+      shelfId,
+      async () => {
+        // The client reads its endpoint as it sends, so nothing may be awaited between this and `send`.
+        if (client.getEndpoint() !== endpoint) {
+          throw new ApiError(WRITE_SERVER_CHANGED_CODE, "not sent");
+        }
+        return send();
+      },
+      apply,
+    );
+
   return {
     create: (body) =>
       write(

@@ -309,6 +309,7 @@ describe("isDefiniteRefusal", () => {
     "PAYLOAD_TOO_LARGE",
     "RATE_LIMITED",
     "AUTH_REFRESH_RATE_LIMITED",
+    "WRITE_SERVER_CHANGED",
   ])("is true for %s", (code) => {
     expect(isDefiniteRefusal(new ApiError(code, "refused"))).toBe(true);
   });

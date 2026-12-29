@@ -24,7 +24,8 @@ export interface PublicShelfListState extends PublicShelfListData {
   errorMsg: string;
   /** The server may hold something else by now: `reload` instead of showing the list as it is. */
   outdated: boolean;
-  /** Read without waiting any longer for earlier writes; `outdated` follows once they settle. */
+  /** Read without waiting any longer for earlier writes, so a card may show an old link or scope and must
+   *  not be acted on; `outdated` follows once they settle. */
   savingEarlier: boolean;
 }
 
@@ -88,6 +89,30 @@ export async function readPublicShelfList(
     maxShelves: maxShelves ?? 1,
     canPick: maxShelves !== null,
   };
+}
+
+/** What stays once a card's 重新開放 is pressed: the refusals of the other listed cards. The rest was
+ *  seen by now. */
+export function issuesOnReopen(
+  issues: PublicShelfIssues,
+  shelfId: string,
+  shelves: readonly PublicShelf[],
+): PublicShelfIssues {
+  const others = shelves.filter((s) => s.shelfId !== shelfId);
+  const refusedReopens = issues.refusedReopens.filter((r) =>
+    others.some((s) => s.shelfId === r.shelfId),
+  );
+  return { ...NO_ISSUES, refusedReopens };
+}
+
+/** Note how the last reopening of a shelf ended; `message` is `""` unless it was refused. */
+export function withReopenResult(
+  issues: PublicShelfIssues,
+  result: RefusedReopen,
+): PublicShelfIssues {
+  const others = withoutRefusal(issues, result.shelfId);
+  if (!result.message) return others;
+  return { ...others, refusedReopens: [...others.refusedReopens, result] };
 }
 
 /** Forget why the last reopening of `shelfId` was refused. */

@@ -11,8 +11,12 @@ export interface PublicShareListProps {
   maxShelves: number;
   /** False = a server that predates multiple shelves. */
   canPick: boolean;
+  /** The cards may be out of date, so none can be acted on; creating a shelf does not depend on them. */
+  locked: boolean;
   /** The shelf just created, marked until the user leaves the list. */
   freshShelfId: string | null;
+  /** Shelves whose reopening has not ended yet. */
+  reopening: readonly string[];
   refusedReopens: readonly RefusedReopen[];
   linkFor: (shareToken: string) => string;
   onCreate: () => void;
@@ -27,7 +31,9 @@ export function PublicShareList({
   books,
   maxShelves,
   canPick,
+  locked,
   freshShelfId,
+  reopening,
   refusedReopens,
   linkFor,
   onCreate,
@@ -101,13 +107,15 @@ export function PublicShareList({
             shelf={shelf}
             books={books}
             link={linkFor(shelf.shareToken)}
+            locked={locked}
             fresh={shelf.shelfId === freshShelfId}
+            reopening={reopening.includes(shelf.shelfId)}
             refusal={
               refusedReopens.find((r) => r.shelfId === shelf.shelfId)
                 ?.message ?? ""
             }
             onEdit={() => onEdit(shelf.shelfId)}
-            onReopen={() => onReopen(shelf)}
+            onReopen={() => void onReopen(shelf)}
           />
         ))}
       </ul>
