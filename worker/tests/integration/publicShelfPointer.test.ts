@@ -51,6 +51,12 @@
  * pointer key and leaves `user:{id}` untouched, so the legacy field survives
  * as exactly the stale list a racing save would otherwise restore.
  *
+ * §1, a leftover snapshot: a books save also refuses to create a missing
+ * snapshot (`publicShelfRevocation.test.ts`), which alone would keep a revoked
+ * token whose snapshot is gone dead. When its delete failed the snapshot is
+ * still there, and only resolving the list pointer-first keeps a save from
+ * refreshing it.
+ *
  * Read-cost tripwires: on the public read path a migrated owner's `user:{id}`
  * is read once, AFTER the list check, for the current-sharing filter (#461). Its
  * seeded legacy field would satisfy the guard on its own, so only the read trail
@@ -121,10 +127,10 @@
  *     its snapshot still there — consistent; the owner sees a 5xx and retries);
  *   - snapshot delete fails ⇒ an orphan the liveness guard already refuses.
  * Deleting the snapshot FIRST — the order DELETE used to have — left a third,
- * OPEN failure mode: snapshot gone but the shelf STILL listed, so the owner's
- * next ordinary books save rebuilt a snapshot under the very token they had
- * just revoked and the dead link came back READABLE — indefinitely, for a
- * permanent shelf. Only a cross-op trail can catch a regression here: swap the
+ * worse failure mode: snapshot gone but the shelf STILL listed. The owner's next
+ * ordinary books save used to rebuild a snapshot under the very token they had
+ * just revoked; a save no longer creates one, but the shelf would still look
+ * open while its link is dead and every edit answers 409. Only a cross-op trail can catch a regression here: swap the
  * two writes back and `putKeys()` / `deleteKeys()` both stay green, because
  * each list is correct on its own. Hence `writeTrail()`, which pins the
  * handler's COMPLETE mutation sequence — DEV_MODE keeps the pipeline's per-IP
@@ -402,6 +408,7 @@ describe("Books save against a stale legacy shelf list", () => {
       // carries the pre-rotation token, the pointer key carries the live one.
       await seedUser({ legacyShelves: [shelf(SHELF_ID, REVOKED_TOKEN)] });
       await seedPointer([shelf(SHELF_ID, LIVE_TOKEN)]);
+      await seedSnapshot(shelf(SHELF_ID, LIVE_TOKEN));
       const ops = watchKvOps(kv);
 
       const res = await save();
@@ -430,11 +437,30 @@ describe("Books save against a stale legacy shelf list", () => {
     },
   );
 
+  it.each(BOOKS_SAVES)(
+    "$label leaves a revoked token's leftover snapshot exactly as it was",
+    async ({ save }) => {
+      // The leftover EXISTS, so only the pointer-first list keeps the save off it.
+      // See the header → "§1, a leftover snapshot".
+      await seedUser({ legacyShelves: [shelf(SHELF_ID, REVOKED_TOKEN)] });
+      await seedPointer([shelf(SHELF_ID, LIVE_TOKEN)]);
+      await seedSnapshot(shelf(SHELF_ID, REVOKED_TOKEN));
+      await seedSnapshot(shelf(SHELF_ID, LIVE_TOKEN));
+      const leftover = await kv.get(kvKeys.publicShelf(REVOKED_TOKEN));
+
+      expect((await save()).status).toBe(200);
+
+      expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBe(leftover);
+      expect(await publishedBookIds(LIVE_TOKEN)).toEqual(ROTATED_SHARED_IDS);
+    },
+  );
+
   it("ignores a legacy shelf the pointer key no longer lists at all", async () => {
     // Delete-then-recreate rather than a rotation: the legacy field names a
     // shelfId that is gone, so nothing about it may reach the snapshot writer.
     await seedUser({ legacyShelves: [shelf(OTHER_SHELF_ID, REVOKED_TOKEN)] });
     await seedPointer([shelf(SHELF_ID, LIVE_TOKEN)]);
+    await seedSnapshot(shelf(SHELF_ID, LIVE_TOKEN));
 
     const res = await putBooks(rotatedBooks());
     expect(res.status).toBe(200);
@@ -733,6 +759,7 @@ describe("Lazy migration to the pointer key", () => {
     "$label creates the pointer key and leaves user:{id} byte-unchanged",
     async ({ call }) => {
       await seedUser({ legacyShelves: [shelf(SHELF_ID, LIVE_TOKEN)] });
+      await seedSnapshot(shelf(SHELF_ID, LIVE_TOKEN));
       const recordBefore = await kv.get(kvKeys.user(USER));
 
       const res = await call(SHELF_ID);
@@ -775,6 +802,7 @@ describe("Lazy migration to the pointer key", () => {
 
   it("drops the superseded legacy field on the next books save", async () => {
     await seedUser({ legacyShelves: [shelf(SHELF_ID, LIVE_TOKEN)] });
+    await seedSnapshot(shelf(SHELF_ID, LIVE_TOKEN));
     const migrating = await request(
       "PUT",
       `/api/user/${USER}/public-shelf/${SHELF_ID}`,

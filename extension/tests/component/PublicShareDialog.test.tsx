@@ -1,196 +1,64 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { PublicShareDialog } from "@/dialog/PublicShareDialog";
-import { useIsMobile } from "@/hooks/useIsMobile";
-import type { ApiClient } from "@/api/client";
-import { ApiError, type PublicShelf } from "@/api/types";
+import { ApiClient, ApiError, BoolFlag } from "@/api/client";
 import {
   publicShelfErrorMessage,
   publicShelfSaveErrorMessage,
   UNSAVED_NOTICE,
   BLANK_TITLE_MESSAGE,
 } from "@/dialog/publicShareMessages";
+import {
+  button,
+  cardOf,
+  chooseExpiry,
+  createShelfServer,
+  holdNext,
+  installShelfClock,
+  makeBook,
+  makeExpiredShelf,
+  makeShelf,
+  openDialog,
+  openEdit,
+  press,
+  publicUrl,
+  settle,
+  sourceRadio,
+  titleInput,
+  typeTitle,
+  USER_ID,
+  WRITE_GAP_MS,
+} from "./helpers/publicShelfHarness";
 
 /**
- * PublicShareDialog: form-control classes, modal focus management, debounce / copy-flag behaviour,
- * and refused writes.
+ * PublicShareDialog: its screens (list, create, edit, picker) driven end to end against a stateful
+ * stand-in for the API. The write order and the leave-the-screen rules are in
+ * `PublicShareDialog.writeSync.test.tsx`, writes of unknown outcome and the re-read of the list in
+ * `PublicShareDialog.recheck.test.tsx`, the edit screen's own rules in `PublicShareEdit.test.tsx`.
  *
- * Readiness: `findByLabelText` alone is not a readiness signal — DOM presence != effects flushed. It
- * waits with the act environment disabled and ends on a bare `setTimeout(0)`, so React may still owe
- * the passive effect that publishes the active shelfId, and a write fired in that window is silently
- * dropped by the hook's shelfId guard; only `act` guarantees pending effects flush on exit.
- * renderSettledDialog awaits real microtasks, so call it BEFORE any `vi.useFakeTimers()`.
+ * Fake timers run in every case, so `findBy*` / `waitFor` are forbidden here: they would poll a frozen
+ * clock. `settle()` flushes effects and replies, `settle(ms)` also lets time pass. The write queue is
+ * shared by the whole file; `installShelfClock` runs it dry between cases.
  *
- * ExpiresSelect class contract: the form controls follow the app-wide fixed-height standard via the
- * shadow-scoped `.moo-public-share__*` classes in styles.css — `__input` is the shared input chrome
- * (40px desktop height), `__input--mobile` the 32px mobile height, `__select` the desktop select
- * (inherits the 40px input chrome, adds the chevron + `padding-right: 2.25rem`), `__select--mobile`
- * the select's 32px mobile height. jsdom does not apply stylesheet rules, so the class list, not
- * computed heights, is the observable contract — including the select-vs-mobile distinction and the
- * "sibling title input keeps the base input chrome" intent.
- *
- * FE-5 behaviour preservation: the title write moved from a hand-rolled `titleTimerRef` setTimeout to
- * `useDebouncedCallback`, and the "已複製" flag from a `useState` + setTimeout to `useTimedFlag`; the
- * mounted behaviour (debounce the write; show the flag for its window) must be unchanged. These tests
- * exercise the "active shelf" view, which the class-contract suite does not reach.
- *
- * Refused writes: copy is asserted through the production builders in `@/dialog/publicShareMessages`
- * (literals pinned in `tests/unit/dialog/publicShareMessages.test.ts`), except the one
+ * Refused writes: a refused write never advances the UI past what the server confirmed, and its reason
+ * reaches the user in 繁體中文. Copy is asserted through the production builders in
+ * `publicShareMessages` (literals pinned in that module's own unit test), except the one
  * production-literal assertion marked in that block.
+ *
+ * Old server: a server that sends no `maxShelves` ignores `selectionMode` and `bookIds`, so a
+ * hand-picked shelf sent to it would publish every shared book. Neither field may ever leave.
  */
 
-vi.mock("@/hooks/useIsMobile", () => ({
-  useIsMobile: vi.fn(() => false),
-}));
+installShelfClock();
 
-function makeApiClient() {
-  return {
-    listPublicShelves: vi.fn().mockResolvedValue({ shelves: [] }),
-  } as unknown as ApiClient;
-}
+const TITLE = "小明 的公開書櫃";
 
-const SHELF: PublicShelf = {
-  shelfId: "shelf-1",
-  shareToken: "tok-abc",
-  title: "小明 的公開書櫃",
-  expiresDays: 30,
-  createdAt: 0,
-  expiresAt: null,
-  selectionMode: "all-shared",
-};
-
-/** Client whose initial load lands on the "active shelf" view. */
-function makeActiveApiClient(overrides: Partial<ApiClient> = {}): ApiClient {
-  return {
-    listPublicShelves: vi.fn().mockResolvedValue({ shelves: [SHELF] }),
-    updatePublicShelf: vi.fn().mockResolvedValue({ shelf: SHELF }),
-    resetPublicShelfToken: vi.fn().mockResolvedValue({ shelf: SHELF }),
-    deletePublicShelf: vi.fn().mockResolvedValue(undefined),
-    getPublicShelfUrl: vi.fn(
-      (token: string) => `https://pwa.example/public/${token}`,
-    ),
-    ...overrides,
-  } as unknown as ApiClient;
-}
-
-function renderDialog(
-  apiClient: ApiClient,
-  options?: Parameters<typeof render>[1],
-) {
-  return render(
-    <PublicShareDialog
-      userId="user-1"
-      apiClient={apiClient}
-      defaultDisplayName="小明"
-      onClose={vi.fn()}
-    />,
-    options,
-  );
-}
-
-/** Render, settle the initial load inside `act`, and return the 標題 input. Call BEFORE any
- *  `vi.useFakeTimers()`. See the file header, "Readiness". */
-async function renderSettledDialog(apiClient: ApiClient): Promise<HTMLElement> {
-  await act(async () => {
-    renderDialog(apiClient);
-  });
-  // getBy, not findBy: an unsettled load must fail loudly here. 標題 also exists in the create view, so
-  // pin the ACTIVE view — `{ shelves: [] }` must fail here, not silently drive the create form.
-  expect(
-    screen.getByRole("button", { name: "關閉公開分享" }),
-  ).toBeInTheDocument();
-  return screen.getByLabelText("標題");
-}
-
-/** The `.moo-public-share__*` fixed-height classes are the contract (jsdom applies no stylesheet).
- *  See the file header, "ExpiresSelect class contract". */
-describe("PublicShareDialog · ExpiresSelect class contract", () => {
-  beforeEach(() => {
-    vi.mocked(useIsMobile).mockReturnValue(false);
-  });
-
-  it("applies the base input + select classes (no --mobile) to the expires select on desktop", async () => {
-    renderDialog(makeApiClient());
-
-    const select = await screen.findByRole("combobox");
-    expect(select).toHaveClass("moo-public-share__input");
-    expect(select).toHaveClass("moo-public-share__select");
-    expect(select).not.toHaveClass("moo-public-share__select--mobile");
-  });
-
-  it("adds the --mobile modifier (32px height) to the expires select on mobile", async () => {
-    vi.mocked(useIsMobile).mockReturnValue(true);
-    renderDialog(makeApiClient());
-
-    const select = await screen.findByRole("combobox");
-    expect(select).toHaveClass("moo-public-share__input");
-    expect(select).toHaveClass("moo-public-share__select");
-    expect(select).toHaveClass("moo-public-share__select--mobile");
-  });
-
-  it.each([
-    { mode: "desktop", isMobile: false },
-    { mode: "mobile", isMobile: true },
-  ])(
-    "gives the sibling title input the base input chrome without the select modifiers on $mode",
-    async ({ isMobile }) => {
-      vi.mocked(useIsMobile).mockReturnValue(isMobile);
-      renderDialog(makeApiClient());
-
-      const input = await screen.findByRole("textbox");
-      expect(input).toHaveClass("moo-public-share__input");
-      // The title input shares the input chrome (and picks up `--mobile` on
-      // mobile), but must never gain the select-specific chevron/height modifiers.
-      expect(input).not.toHaveClass("moo-public-share__select");
-      expect(input).not.toHaveClass("moo-public-share__select--mobile");
-    },
-  );
-
-  // The bespoke input chrome was folded into the shared `.moo-form-input`
-  // component class; the `--select` modifier only adjusts CSS variables.
-  it("opts the title input and the expires select into the shared .moo-form-input base", async () => {
-    renderDialog(makeApiClient());
-
-    const input = await screen.findByRole("textbox");
-    expect(input).toHaveClass("moo-form-input");
-    expect(input).not.toHaveClass("moo-form-input--select");
-
-    const select = screen.getByRole("combobox");
-    expect(select).toHaveClass("moo-form-input");
-    expect(select).toHaveClass("moo-form-input--select");
-  });
-
-  it("opts the close button into the shared ghost-icon button base", async () => {
-    const { container } = renderDialog(makeApiClient());
-
-    const closeBtn = container.querySelector(".moo-public-share__icon-btn");
-    expect(closeBtn).toHaveClass("moo-button");
-    expect(closeBtn).toHaveClass("moo-button--ghost-icon");
-
-    await screen.findByRole("combobox");
-  });
-
-  it("opts the create button into the shared small primary button base", async () => {
-    renderDialog(makeApiClient());
-
-    const createBtn = await screen.findByRole("button", {
-      name: "啟用公開書櫃",
-    });
-    expect(createBtn).toHaveClass("moo-button");
-    expect(createBtn).toHaveClass("moo-button--sm");
-    // The default (primary) variant carries no colour modifier.
-    expect(createBtn).not.toHaveClass("moo-button--ghost");
-    expect(createBtn).not.toHaveClass("moo-button--outline-danger");
-  });
-});
-
-/** A modal after its trigger in DOM order: it captures the opener from the (shadow-aware) root's
- *  `activeElement`, moves focus inside on mount, and hands it back to the opener on unmount. */
+/** Modal keyboard model (twin of the PWA's): focus moves in on open and back to the opener on close,
+ *  Escape closes, Tab / Shift+Tab wrap inside the panel and come back in from outside it. */
 describe("PublicShareDialog · modal focus management", () => {
   let opener: HTMLButtonElement;
 
   beforeEach(() => {
-    vi.mocked(useIsMobile).mockReturnValue(false);
     opener = document.createElement("button");
     opener.textContent = "公開分享";
     document.body.appendChild(opener);
@@ -201,30 +69,35 @@ describe("PublicShareDialog · modal focus management", () => {
     opener.remove();
   });
 
+  /** Press Tab on `target`; `true` = left to the browser, which jsdom does not imitate. */
+  const pressTab = (target: Element, shiftKey = false) =>
+    fireEvent.keyDown(target, { key: "Tab", shiftKey });
+
+  /** Drop the focus to <body>, as the browser does when the focused button is disabled or removed. */
+  function dropFocus() {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    expect(document.body).toHaveFocus();
+  }
+
   it("exposes modal semantics on the focusable dialog container", async () => {
-    renderDialog(makeApiClient());
+    await openDialog(createShelfServer());
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAttribute("aria-label", "公開書櫃分享");
     expect(dialog).toHaveAttribute("tabindex", "-1");
-
-    // Settle the initial listPublicShelves promise before unmounting.
-    await screen.findByRole("combobox");
   });
 
-  it("moves focus into the dialog container on open", async () => {
-    renderDialog(makeApiClient());
+  it("keeps the focus on the dialog container after opening, not on the list's title", async () => {
+    await openDialog(createShelfServer({ shelves: [makeShelf()] }));
 
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
-    expect(document.activeElement).not.toBe(opener);
-
-    await screen.findByRole("combobox");
   });
 
   it("restores focus to the opener when the dialog unmounts", async () => {
-    const { unmount } = renderDialog(makeApiClient());
-    await screen.findByRole("combobox");
+    const { unmount } = await openDialog(createShelfServer());
     expect(document.activeElement).not.toBe(opener);
 
     unmount();
@@ -232,26 +105,26 @@ describe("PublicShareDialog · modal focus management", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  /** Render the active-shelf view with an observable onClose, settled inside `act`. */
-  async function renderSettledModal() {
-    const onClose = vi.fn();
-    const view = await act(async () =>
-      render(
-        <PublicShareDialog
-          userId="user-1"
-          apiClient={makeActiveApiClient()}
-          defaultDisplayName="小明"
-          onClose={onClose}
-        />,
-      ),
-    );
-    // The last focusable control of the active view; pins that the load settled.
-    const lastControl = screen.getByRole("button", { name: "關閉公開分享" });
-    return { onClose, unmount: view.unmount, lastControl };
-  }
+  it("moves the focus to the title of every screen that replaces another", async () => {
+    await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+    const expectFocusOnTitle = (name: string) =>
+      expect(screen.getByRole("heading", { name })).toHaveFocus();
+
+    await press("建立書單");
+    expectFocusOnTitle("建立書單");
+    fireEvent.click(sourceRadio(/自選書籍/));
+    await press("挑選書籍");
+    expectFocusOnTitle("挑選書籍");
+    await press("返回上一頁");
+    expectFocusOnTitle("建立書單");
+    await press("返回書單列表");
+    expectFocusOnTitle("公開書櫃分享");
+    await openEdit(TITLE);
+    expectFocusOnTitle("編輯書單");
+  });
 
   it("calls onClose on Escape, and not on other keys", async () => {
-    const { onClose } = await renderSettledModal();
+    const { onClose } = await openDialog(createShelfServer());
 
     fireEvent.keyDown(window, { key: "Enter" });
     expect(onClose).not.toHaveBeenCalled();
@@ -260,62 +133,19 @@ describe("PublicShareDialog · modal focus management", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("wraps Tab from the last focusable control back to the first", async () => {
-    const { lastControl } = await renderSettledModal();
-    lastControl.focus();
-
-    // fireEvent returns false when the trap called preventDefault().
-    expect(fireEvent.keyDown(lastControl, { key: "Tab" })).toBe(false);
-
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "關閉" }),
-    );
-  });
-
-  it("wraps Shift+Tab from the dialog container to the last focusable control", async () => {
-    const { lastControl } = await renderSettledModal();
-    const dialog = screen.getByRole("dialog");
-    expect(document.activeElement).toBe(dialog);
-
-    expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(
-      false,
-    );
-
-    expect(document.activeElement).toBe(lastControl);
-  });
-
-  it("wraps Shift+Tab from the first focusable control to the last", async () => {
-    const { lastControl } = await renderSettledModal();
-    const first = screen.getByRole("button", { name: "關閉" });
-    first.focus();
-
-    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(
-      false,
-    );
-
-    expect(document.activeElement).toBe(lastControl);
-  });
-
-  // Negative companion: away from the edges the browser's own Tab order applies.
-  it("leaves Tab between two inner controls to the browser", async () => {
-    await renderSettledModal();
-    const title = screen.getByLabelText("標題");
-    title.focus();
-
-    expect(fireEvent.keyDown(title, { key: "Tab" })).toBe(true);
-    expect(document.activeElement).toBe(title);
-  });
-
   it("calls onClose on Escape pressed inside a form field (the key bubbles to window)", async () => {
-    const { onClose } = await renderSettledModal();
+    const { onClose } = await openDialog(
+      createShelfServer({ shelves: [makeShelf()] }),
+    );
+    await openEdit(TITLE);
 
-    fireEvent.keyDown(screen.getByLabelText("標題"), { key: "Escape" });
+    fireEvent.keyDown(titleInput(), { key: "Escape" });
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("stops listening for Escape once unmounted", async () => {
-    const { onClose, unmount } = await renderSettledModal();
+    const { onClose, unmount } = await openDialog(createShelfServer());
 
     unmount();
     fireEvent.keyDown(window, { key: "Escape" });
@@ -323,18 +153,141 @@ describe("PublicShareDialog · modal focus management", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("labels the icon-only close button 關閉 and closes through it", async () => {
-    const { onClose } = await renderSettledModal();
+  /** First and last Tab stop of the list and of the edit screen. */
+  const SCREENS = [
+    { name: "list", first: "關閉", last: `編輯「${TITLE}」` },
+    { name: "edit", first: "返回書單列表", last: "關閉公開分享" },
+  ];
 
-    const closeButton = screen.getByRole("button", { name: "關閉" });
-    expect(closeButton).toHaveAttribute("type", "button");
-    fireEvent.click(closeButton);
+  async function openScreen(name: string) {
+    await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+    if (name === "edit") await openEdit(TITLE);
+  }
+
+  it.each(SCREENS)(
+    "wraps Tab from the last control of the $name screen back to the first",
+    async ({ name, first, last }) => {
+      await openScreen(name);
+      button(last).focus();
+
+      // fireEvent returns false when the trap called preventDefault().
+      expect(fireEvent.keyDown(button(last), { key: "Tab" })).toBe(false);
+
+      expect(document.activeElement).toBe(button(first));
+    },
+  );
+
+  it.each(SCREENS)(
+    "wraps Shift+Tab from the first control of the $name screen to the last",
+    async ({ name, first, last }) => {
+      await openScreen(name);
+      button(first).focus();
+
+      expect(
+        fireEvent.keyDown(button(first), { key: "Tab", shiftKey: true }),
+      ).toBe(false);
+
+      expect(document.activeElement).toBe(button(last));
+    },
+  );
+
+  it("wraps Shift+Tab from the dialog container to the last focusable control", async () => {
+    await openScreen("list");
+    const dialog = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(dialog);
+
+    expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(
+      false,
+    );
+
+    expect(document.activeElement).toBe(button(`編輯「${TITLE}」`));
+  });
+
+  it.each(SCREENS)(
+    "brings Tab and Shift+Tab back into the $name screen after the focus fell to <body>",
+    async ({ name, first, last }) => {
+      await openScreen(name);
+
+      dropFocus();
+      expect(pressTab(document.body)).toBe(false);
+      expect(button(first)).toHaveFocus();
+
+      dropFocus();
+      expect(pressTab(document.body, true)).toBe(false);
+      expect(button(last)).toHaveFocus();
+    },
+  );
+
+  it("still brings Tab back when the page stops the event", async () => {
+    const stop = (e: Event) => e.stopPropagation();
+    document.addEventListener("keydown", stop, true);
+    try {
+      await openScreen("list");
+      dropFocus();
+
+      pressTab(document.body);
+
+      expect(button("關閉")).toHaveFocus();
+    } finally {
+      document.removeEventListener("keydown", stop, true);
+    }
+  });
+
+  it("stops trapping Tab once unmounted", async () => {
+    const { unmount } = await openDialog(createShelfServer());
+    dropFocus();
+    expect(pressTab(document.body)).toBe(false);
+
+    unmount();
+    dropFocus();
+
+    expect(pressTab(document.body)).toBe(true);
+    expect(document.body).toHaveFocus();
+  });
+
+  // A title is focused by script only: inside the dialog, but not one of the Tab stops.
+  it("leaves Tab and Shift+Tab from a title between two controls to the browser", async () => {
+    await openScreen("edit");
+    const title = screen.getByRole("heading", { name: "編輯書單" });
+    expect(title).toHaveFocus();
+
+    expect(pressTab(title)).toBe(true);
+    expect(pressTab(title, true)).toBe(true);
+    expect(title).toHaveFocus();
+  });
+
+  it("wraps Shift+Tab from a title with no 返回 before it to the last control", async () => {
+    await openScreen("edit");
+    await press("返回書單列表");
+    const title = screen.getByRole("heading", { name: "公開書櫃分享" });
+    expect(title).toHaveFocus();
+    expect(pressTab(title)).toBe(true);
+
+    expect(pressTab(title, true)).toBe(false);
+
+    expect(button(`編輯「${TITLE}」`)).toHaveFocus();
+  });
+
+  // Negative companion: away from the edges the browser's own Tab order applies.
+  it("leaves Tab between two inner controls to the browser", async () => {
+    await openScreen("edit");
+    titleInput().focus();
+
+    expect(fireEvent.keyDown(titleInput(), { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(titleInput());
+  });
+
+  it("labels the icon-only close button 關閉 and closes through it", async () => {
+    const { onClose } = await openDialog(createShelfServer());
+
+    expect(button("關閉")).toHaveAttribute("type", "button");
+    await press("關閉");
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("closes on a backdrop click but not on a click inside the panel", async () => {
-    const { onClose } = await renderSettledModal();
+    const { onClose } = await openDialog(createShelfServer());
     const dialog = screen.getByRole("dialog");
 
     fireEvent.click(dialog);
@@ -348,41 +301,79 @@ describe("PublicShareDialog · modal focus management", () => {
 
   describe("mounted inside an open shadow root", () => {
     let host: HTMLDivElement;
-    let shadowRoot: ShadowRoot;
-    let reactContainer: HTMLDivElement;
-    let shadowOpener: HTMLButtonElement;
 
     beforeEach(() => {
       host = document.createElement("div");
       document.body.appendChild(host);
-      shadowRoot = host.attachShadow({ mode: "open" });
-      shadowOpener = document.createElement("button");
-      shadowOpener.textContent = "公開分享";
-      shadowRoot.appendChild(shadowOpener);
-      reactContainer = document.createElement("div");
-      shadowRoot.appendChild(reactContainer);
-      shadowOpener.focus();
     });
 
     afterEach(() => {
       host.remove();
     });
 
+    /** The dialog in a shadow root, with its first and last Tab stop. */
+    async function openInShadow() {
+      const shadowRoot = host.attachShadow({ mode: "open" });
+      const container = document.createElement("div");
+      shadowRoot.append(container);
+      await openDialog(createShelfServer({ shelves: [makeShelf()] }), {
+        container,
+      });
+      const { getByRole } = within(container);
+      return {
+        shadowRoot,
+        first: getByRole("button", { name: "關閉" }),
+        last: getByRole("button", { name: `編輯「${TITLE}」` }),
+      };
+    }
+
+    it("keeps Tab inside, and brings it back from outside", async () => {
+      const { shadowRoot, first, last } = await openInShadow();
+      last.focus();
+
+      expect(pressTab(last)).toBe(false);
+      expect(shadowRoot.activeElement).toBe(first);
+      // Not the last stop, so the browser moves on from here.
+      expect(pressTab(first)).toBe(true);
+
+      first.blur();
+      expect(shadowRoot.activeElement).toBeNull();
+      expect(pressTab(document.body, true)).toBe(false);
+      expect(shadowRoot.activeElement).toBe(last);
+    });
+
+    // ReauthModal opens over this dialog in the same shadow root, and its fields must be reachable.
+    it("leaves Tab alone while another modal is open on top of it", async () => {
+      const { shadowRoot, first } = await openInShadow();
+      const above = document.createElement("div");
+      above.setAttribute("aria-modal", "true");
+      const field = document.createElement("input");
+      above.append(field);
+      shadowRoot.append(above);
+      field.focus();
+
+      expect(pressTab(field)).toBe(true);
+      expect(pressTab(field, true)).toBe(true);
+      expect(shadowRoot.activeElement).toBe(field);
+
+      above.remove();
+      expect(pressTab(document.body)).toBe(false);
+      expect(shadowRoot.activeElement).toBe(first);
+    });
+
     // `document.activeElement` is retargeted to the shadow host here; reading it instead of
     // `getRootNode().activeElement` would capture the host, and focus would never return to 公開分享.
     it("captures the shadow-DOM opener and restores focus to it on unmount", async () => {
-      expect(shadowRoot.activeElement).toBe(shadowOpener);
+      const shadowRoot = host.attachShadow({ mode: "open" });
+      const shadowOpener = document.createElement("button");
+      const container = document.createElement("div");
+      shadowRoot.append(shadowOpener, container);
+      shadowOpener.focus();
 
-      const { unmount } = renderDialog(makeApiClient(), {
-        container: reactContainer,
-      });
-
+      const { unmount } = await openDialog(createShelfServer(), { container });
       const dialog = shadowRoot.querySelector('[role="dialog"]');
       expect(dialog).not.toBeNull();
       expect(shadowRoot.activeElement).toBe(dialog);
-
-      // Let the initial listPublicShelves promise resolve inside act().
-      await act(async () => {});
 
       unmount();
 
@@ -391,171 +382,690 @@ describe("PublicShareDialog · modal focus management", () => {
   });
 });
 
-/** FE-5 refactor: debounce and 已複製 flag moved to `useDebouncedCallback` / `useTimedFlag` with no
- *  behaviour change. See the file header, "FE-5 behaviour preservation". */
-describe("PublicShareDialog · debounce + copy-flag behavior (FE-5)", () => {
-  beforeEach(() => {
-    vi.mocked(useIsMobile).mockReturnValue(false);
+/** jsdom applies no stylesheet, so the shared component classes are the observable contract. */
+describe("PublicShareDialog · shared control classes", () => {
+  it("opts the title input and the expires select into the shared .moo-form-input base", async () => {
+    await openDialog(createShelfServer());
+    await press("建立書單");
+
+    const input = titleInput();
+    expect(input).toHaveClass("moo-form-input");
+    expect(input).not.toHaveClass("moo-form-input--select");
+    const select = screen.getByLabelText("過期時間");
+    expect(select).toHaveClass("moo-form-input");
+    expect(select).toHaveClass("moo-form-input--select");
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
+  it("opts the close and the create button into the shared button base", async () => {
+    await openDialog(createShelfServer());
+
+    expect(button("關閉")).toHaveClass("moo-button", "moo-button--ghost-icon");
+    const create = button("建立書單");
+    expect(create).toHaveClass("moo-button", "moo-button--sm");
+    // The default (primary) variant carries no colour modifier.
+    expect(create.className).not.toMatch(/--(ghost|outline)/);
   });
 
-  it("debounces the title write so only the last keystroke reaches updatePublicShelf", async () => {
-    const apiClient = makeActiveApiClient();
-
-    // Settle into the active shelf view (title input pre-filled from the shelf).
-    const input = await renderSettledDialog(apiClient);
-    expect(input).toHaveValue("小明 的公開書櫃");
-
-    vi.useFakeTimers();
-
-    // First keystroke arms the 1s timer...
-    fireEvent.change(input, { target: { value: "新" } });
-    await act(async () => {
-      vi.advanceTimersByTime(500);
-    });
-    expect(apiClient.updatePublicShelf).not.toHaveBeenCalled();
-
-    // ...a second keystroke within the window restarts it (no write yet).
-    fireEvent.change(input, { target: { value: "新標題" } });
-    await act(async () => {
-      vi.advanceTimersByTime(999);
-    });
-    expect(apiClient.updatePublicShelf).not.toHaveBeenCalled();
-
-    // Only after the full debounce does the single, latest write fire.
-    await act(async () => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(apiClient.updatePublicShelf).toHaveBeenCalledTimes(1);
-    expect(apiClient.updatePublicShelf).toHaveBeenCalledWith(
-      "user-1",
-      "shelf-1",
-      { title: "新標題" },
-    );
-  });
-
-  it("shows the 已複製 flag on copy and clears it after the timeout", async () => {
-    const apiClient = makeActiveApiClient();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
-
-    await renderSettledDialog(apiClient);
-
-    const copyBtn = screen.getByTitle("複製連結");
-    expect(screen.queryByText("已複製")).not.toBeInTheDocument();
-
-    // Arm fake timers before the click so useTimedFlag's reset timer is fake.
-    vi.useFakeTimers();
-    await act(async () => {
-      fireEvent.click(copyBtn);
-    });
-
-    expect(writeText).toHaveBeenCalledWith(
-      "https://pwa.example/public/tok-abc",
-    );
-    expect(screen.getByText("已複製")).toBeInTheDocument();
-
-    // The flag auto-clears once its 2s window elapses.
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-    expect(screen.queryByText("已複製")).not.toBeInTheDocument();
-  });
-
-  // Active-shelf actions are the dialog's only secondary/destructive button variants; pin their shared
-  // bases so the refactor cannot silently drop them.
   it.each([
     { name: "重設網址", modifier: "moo-button--ghost" },
     { name: "關閉公開分享", modifier: "moo-button--outline-danger" },
   ])(
     "opts the $name action into the shared $modifier button base",
     async ({ name, modifier }) => {
-      await renderSettledDialog(makeActiveApiClient());
+      await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+      await openEdit(TITLE);
 
-      const button = screen.getByRole("button", { name });
-      expect(button).toHaveClass("moo-button");
-      expect(button).toHaveClass("moo-button--sm");
-      expect(button).toHaveClass(modifier);
+      expect(button(name)).toHaveClass("moo-button", modifier);
     },
   );
 });
 
-/** Promise the test resolves by hand, to hold a write "in flight". */
-function createDeferred<T>() {
-  let settle: (value: T) => void = () => {};
-  const promise = new Promise<T>((resolve) => {
-    settle = resolve;
-  });
-  return { promise, resolve: (value: T) => settle(value) };
-}
+describe("PublicShareDialog · loading", () => {
+  it("shows neither shelves nor the empty state until both reads answered", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    const books = holdNext(server.getPersonalBooks);
+    await openDialog(server);
 
-/** Fail-open fix: a refused write never advances the UI past what the server confirmed, and its reason
- *  reaches the user in 繁體中文. See the file header, "Refused writes". */
-describe("PublicShareDialog · refused writes never advance the UI", () => {
+    expect(screen.getByText("載入中...")).toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText("還沒有分享書單")).not.toBeInTheDocument();
+
+    await books.pass();
+    expect(cardOf(TITLE)).toHaveTextContent("2 本");
+    expect(screen.queryByText("載入中...")).not.toBeInTheDocument();
+  });
+
+  it("reports a refused shelf list in 繁體中文 instead of the bare 載入失敗 placeholder", async () => {
+    const error = new ApiError("USER_NOT_FOUND", "user not found");
+    const server = createShelfServer();
+    server.listPublicShelves.mockRejectedValueOnce(error);
+    await openDialog(server);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      publicShelfErrorMessage(error, "載入失敗"),
+    );
+    expect(screen.queryByText("載入失敗")).not.toBeInTheDocument();
+  });
+
+  // Through the real client: the reply is refused where it arrives, not while it is rendered.
+  it("shows 載入失敗 with 重試 for a malformed shelf list", async () => {
+    const shelf = makeShelf();
+    let shelves: unknown[] = [shelf, { ...shelf, expiresAt: {} }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const data = url.endsWith("/public-shelf")
+          ? { shelves, maxShelves: 5 }
+          : null;
+        return { ok: true, status: 200, json: async () => ({ data }) };
+      }),
+    );
+    try {
+      await openDialog({ client: new ApiClient("https://api.example.com") });
+
+      expect(screen.getByText("載入失敗")).toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "建立書單" }),
+      ).not.toBeInTheDocument();
+
+      shelves = [shelf];
+      await press("重試");
+      expect(cardOf(TITLE)).toBeInTheDocument();
+      expect(screen.queryByText("載入失敗")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // `getPersonalBooks` never throws: read as data, its `{ error }` would show every shelf as 0 本.
+  it("treats an { error } reply to the books read as a load failure, not as zero books", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    server.getPersonalBooks.mockResolvedValueOnce({
+      error: { code: "NETWORK_ERROR", message: "fetch failed" },
+    });
+    await openDialog(server);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      publicShelfErrorMessage(
+        new ApiError("NETWORK_ERROR", "fetch failed"),
+        "載入失敗",
+      ),
+    );
+    expect(screen.queryByText(/0 本/)).not.toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "建立書單" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads both again on 重試 and keeps the focus inside the dialog", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    server.getPersonalBooks.mockResolvedValueOnce({
+      error: { code: "NETWORK_ERROR", message: "fetch failed" },
+    });
+    await openDialog(server);
+    button("重試").focus();
+
+    await press("重試");
+
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(2);
+    expect(server.getPersonalBooks).toHaveBeenCalledTimes(2);
+    expect(cardOf(TITLE)).toHaveTextContent("2 本");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveFocus();
+  });
+
+  // Positive companion of the { error } case: `data: null` is an account that never saved a book list.
+  it("opens normally for an account with no saved book list", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    server.getPersonalBooks.mockResolvedValueOnce({ data: null });
+    await openDialog(server);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(cardOf(TITLE)).toHaveTextContent("0 本");
+  });
+
+  it("drops the previous account's late reply after the account changed", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    const oldBooks = holdNext(server.getPersonalBooks);
+    const { switchUser } = await openDialog(server);
+    server.listPublicShelves.mockResolvedValueOnce({
+      shelves: [makeShelf({ title: "小華 的書單" })],
+      maxShelves: 5,
+    });
+    await switchUser("user-2");
+    expect(cardOf("小華 的書單")).toBeInTheDocument();
+
+    await oldBooks.pass();
+
+    expect(cardOf("小華 的書單")).toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+});
+
+describe("PublicShareDialog · shelf list", () => {
+  it("lists shelves newest first, an expired one in its own place, with type and count", async () => {
+    const now = Date.now();
+    await openDialog(
+      createShelfServer({
+        books: [
+          makeBook("b1"),
+          makeBook("b2"),
+          makeBook("b3", { isShared: BoolFlag.FALSE }),
+        ],
+        shelves: [
+          makeShelf({ shelfId: "s1", title: "最舊", createdAt: now - 3000 }),
+          makeExpiredShelf({
+            shelfId: "s2",
+            title: "過期的",
+            createdAt: now - 2000,
+          }),
+          makeShelf({
+            shelfId: "s3",
+            title: "最新",
+            createdAt: now - 1000,
+            selectionMode: "explicit",
+            bookIds: ["b2", "b3"],
+            expiresAt: null,
+            expiresDays: null,
+          }),
+        ],
+      }),
+    );
+
+    const cards = screen.getAllByRole("listitem");
+    const titles = cards.map(
+      (card) => within(card).getByText(/^(最新|過期的|最舊)$/).textContent,
+    );
+    expect(titles).toEqual(["最新", "過期的", "最舊"]);
+    expect(cards[0]).toHaveTextContent("自選書籍");
+    // b3 is picked but not shared, so the public page shows one book.
+    expect(cards[0]).toHaveTextContent("1 本 ・ 永久有效");
+    expect(cards[1]).toHaveTextContent("已過期");
+    expect(cards[2]).toHaveTextContent("所有已開放的書");
+    expect(cards[2]).toHaveTextContent(/2 本 ・ .+ 到期/);
+    expect(cards[2]).not.toHaveTextContent("已過期");
+  });
+
+  it.each([
+    {
+      name: "an all-shared shelf with nothing shared",
+      selection: { selectionMode: "all-shared" as const },
+      expected: "目前沒有已開放的書，朋友打開連結會看不到任何書。",
+    },
+    {
+      name: "picks that are all not shared now",
+      selection: {
+        selectionMode: "explicit" as const,
+        bookIds: ["b1", "b2", "gone"],
+      },
+      expected: "你選的 2 本書都已取消開放，朋友打開連結會看不到任何書。",
+    },
+    {
+      name: "picks that all left the personal shelf",
+      selection: { selectionMode: "explicit" as const, bookIds: ["gone"] },
+      expected: "你選的書都不在個人書櫃裡了，請按「編輯」重新挑選。",
+    },
+  ])("explains why the page is empty for $name", async (testCase) => {
+    await openDialog(
+      createShelfServer({
+        books: [
+          makeBook("b1", { isShared: BoolFlag.FALSE }),
+          makeBook("b2", { isShared: BoolFlag.FALSE }),
+        ],
+        shelves: [makeShelf(testCase.selection)],
+      }),
+    );
+
+    expect(cardOf(TITLE)).toHaveTextContent("0 本");
+    expect(cardOf(TITLE)).toHaveTextContent(testCase.expected);
+  });
+
+  it("stops at the server's limit, expired shelves included", async () => {
+    const shelves = [1, 2, 3, 4].map((n) =>
+      makeShelf({ shelfId: `s${n}`, title: `書單 ${n}` }),
+    );
+    const last = makeExpiredShelf({ shelfId: "s5", title: "書單 5" });
+    await openDialog(createShelfServer({ shelves: [...shelves, last] }));
+
+    expect(screen.getByText("5 / 5")).toBeInTheDocument();
+    expect(button("建立書單")).toBeDisabled();
+    expect(button("建立書單")).toHaveAccessibleDescription(
+      "最多 5 份，現在已經滿了。想建立新的，請先到「編輯」關閉或刪除一份。",
+    );
+  });
+
+  it("still offers 建立書單 one below the limit", async () => {
+    const shelves = [1, 2, 3, 4].map((n) =>
+      makeShelf({ shelfId: `s${n}`, title: `書單 ${n}` }),
+    );
+    await openDialog(createShelfServer({ shelves }));
+
+    expect(button("建立書單")).toBeEnabled();
+    expect(screen.queryByText(/現在已經滿了/)).not.toBeInTheDocument();
+  });
+});
+
+describe("PublicShareDialog · copying a link", () => {
+  let writeText: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    vi.mocked(useIsMobile).mockReturnValue(false);
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  /** Press a destructive action and answer its confirm box with 確定. */
-  async function confirmAction(name: "重設網址" | "關閉公開分享") {
-    fireEvent.click(screen.getByRole("button", { name }));
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "確定" }));
+  it.each([
+    { where: "a list card", onEdit: false, name: `複製「${TITLE}」的連結` },
+    { where: "the edit screen", onEdit: true, name: "複製" },
+  ])(
+    "shows 已複製 for 2 seconds after copying from $where",
+    async ({ onEdit, name }) => {
+      await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+      if (onEdit) await openEdit(TITLE);
+
+      await press(name);
+      expect(writeText).toHaveBeenCalledWith(publicUrl("tok-abc"));
+      expect(button("已複製")).toBeInTheDocument();
+
+      await settle(1999);
+      expect(button("已複製")).toBeInTheDocument();
+      await settle(1);
+      expect(button(name)).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    {
+      where: "a list card",
+      onEdit: false,
+      name: `複製「${TITLE}」的連結`,
+      expected: "複製失敗，請按「編輯」，手動選取裡面的連結",
+    },
+    {
+      where: "the edit screen",
+      onEdit: true,
+      name: "複製",
+      expected: "複製失敗，請手動選取上面的連結",
+    },
+  ])(
+    "never claims 已複製 when $where could not copy",
+    async ({ onEdit, name, expected }) => {
+      writeText.mockRejectedValue(new Error("denied"));
+      await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+      if (onEdit) await openEdit(TITLE);
+
+      await press(name);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(expected);
+      expect(screen.queryByText("已複製")).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe("PublicShareDialog · reopening from a card", () => {
+  const twoExpired = () => [
+    makeExpiredShelf({ shelfId: "s1", title: "甲", expiresDays: 7 }),
+    makeExpiredShelf({ shelfId: "s2", title: "乙" }),
+  ];
+
+  it("offers no copy button for a link that does not open", async () => {
+    await openDialog(createShelfServer({ shelves: twoExpired() }));
+
+    expect(cardOf("甲")).toHaveTextContent(
+      "重新開放後，同一個連結可以再用 7 天。",
+    );
+    expect(
+      screen.queryByRole("button", { name: "複製「甲」的連結" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sends the shelf's own unchanged expiresDays and holds only that card meanwhile", async () => {
+    const server = createShelfServer({ shelves: twoExpired() });
+    await openDialog(server);
+    const write = holdNext(server.updatePublicShelf);
+
+    await press("重新開放「甲」");
+
+    expect(server.updatePublicShelf).toHaveBeenCalledWith(USER_ID, "s1", {
+      expiresDays: 7,
     });
+    expect(button("重新開放「甲」")).toBeDisabled();
+    expect(button("重新開放「甲」")).toHaveTextContent("重新開放中…");
+    expect(button("編輯「甲」")).toBeDisabled();
+    expect(button("重新開放「乙」")).toBeEnabled();
+    expect(button("編輯「乙」")).toBeEnabled();
+
+    await write.pass();
+    expect(cardOf("甲")).not.toHaveTextContent("已過期");
+    expect(button("複製「甲」的連結")).toBeInTheDocument();
+    expect(cardOf("乙")).toHaveTextContent("已過期");
+  });
+
+  it("keeps a refused card expired and says why inside it", async () => {
+    const error = new ApiError("FORBIDDEN", "not your shelf");
+    const server = createShelfServer({ shelves: twoExpired() });
+    server.updatePublicShelf.mockRejectedValueOnce(error);
+    await openDialog(server);
+
+    await press("重新開放「甲」");
+
+    expect(within(cardOf("甲")).getByRole("alert")).toHaveTextContent(
+      publicShelfErrorMessage(error, "重新開放失敗"),
+    );
+    expect(cardOf("甲")).toHaveTextContent("已過期");
+    expect(button("重新開放「甲」")).toBeEnabled();
+    expect(within(cardOf("乙")).queryByRole("alert")).toBeNull();
+  });
+});
+
+/** See the header → "Old server". */
+describe("PublicShareDialog · server without maxShelves", () => {
+  /** Every body of every write that carries one. */
+  const sentBodies = (server: ReturnType<typeof createShelfServer>) => [
+    ...server.createPublicShelf.mock.calls.map(([, body]) => body),
+    ...server.updatePublicShelf.mock.calls.map(([, , body]) => body),
+  ];
+
+  it("creates the one shelf without offering or sending a book selection", async () => {
+    const server = createShelfServer({ maxShelves: null });
+    await openDialog(server);
+    expect(screen.getByText(/目前只能建立 1 份/)).toHaveTextContent(
+      "伺服器更新後才能建立多份書單。",
+    );
+
+    await press("建立書單");
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "挑選書籍" }),
+    ).not.toBeInTheDocument();
+    await press("建立書單");
+
+    expect(sentBodies(server)).toEqual([{ title: TITLE, expiresDays: 30 }]);
+    expect(screen.getByText("1 / 1")).toBeInTheDocument();
+    expect(button("建立書單")).toBeDisabled();
+    expect(button("建立書單")).toHaveAccessibleDescription(
+      "伺服器更新後才能建立多份書單。",
+    );
+  });
+
+  it("edits the shelf without a way to change its books, and sends no selection", async () => {
+    const server = createShelfServer({
+      maxShelves: null,
+      shelves: [makeShelf()],
+    });
+    await openDialog(server);
+    await openEdit(TITLE);
+
+    expect(screen.getByText("所有已開放的書，共 2 本")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /挑選書籍|更換書籍/ }),
+    ).not.toBeInTheDocument();
+
+    typeTitle("新名稱");
+    await settle(1000);
+    await settle(WRITE_GAP_MS);
+    await chooseExpiry("7");
+    expect(sentBodies(server)).toEqual([
+      { title: "新名稱" },
+      { expiresDays: 7 },
+    ]);
+  });
+
+  // Positive companion: the same screens do offer the choice when the server sends a limit.
+  it("offers the choice on both screens of a server that sends maxShelves", async () => {
+    await openDialog(createShelfServer({ shelves: [makeShelf()] }));
+
+    await press("建立書單");
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    await press("返回書單列表");
+    await openEdit(TITLE);
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+  });
+});
+
+describe("PublicShareDialog · creating a shelf", () => {
+  it("prefills the name for the first shelf only", async () => {
+    const server = createShelfServer();
+    await openDialog(server);
+    await press("建立書單");
+    expect(titleInput()).toHaveValue(TITLE);
+
+    await press("建立書單");
+    await press("建立書單");
+    expect(titleInput()).toHaveValue("");
+    expect(button("建立書單")).toBeDisabled();
+  });
+
+  it("puts the new shelf on top, marked, until the list is left", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    await openDialog(server);
+    await press("建立書單");
+    typeTitle("推薦書單");
+    await press("建立書單");
+
+    expect(server.createPublicShelf).toHaveBeenCalledWith(USER_ID, {
+      title: "推薦書單",
+      expiresDays: 30,
+    });
+    const notice = "書單建立好了，複製連結就能分享。";
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")[0]).toBe(cardOf("推薦書單"));
+    const freshClass = cardOf("推薦書單").className;
+    expect(freshClass).not.toBe(cardOf(TITLE).className);
+
+    await openEdit(TITLE);
+    await press("返回書單列表");
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(cardOf("推薦書單").className).toBe(cardOf(TITLE).className);
+    expect(cardOf("推薦書單").className).not.toBe(freshClass);
+  });
+
+  it("sends the picked books, and only after at least one was picked", async () => {
+    const server = createShelfServer();
+    await openDialog(server);
+    await press("建立書單");
+    typeTitle("推薦書單");
+    await chooseExpiry("null");
+    fireEvent.click(sourceRadio(/自選書籍/));
+    expect(button("建立書單")).toBeDisabled();
+    expect(screen.getByText("先挑至少 1 本書，才能建立。")).toBeInTheDocument();
+
+    await press("挑選書籍");
+    fireEvent.click(screen.getByRole("checkbox", { name: /書 b2/ }));
+    await press("確定（1 本）");
+
+    // The draft survived the picker.
+    expect(titleInput()).toHaveValue("推薦書單");
+    expect(screen.getByText("已選 1 本")).toBeInTheDocument();
+    await press("建立書單");
+    expect(server.createPublicShelf).toHaveBeenCalledWith(USER_ID, {
+      title: "推薦書單",
+      expiresDays: null,
+      selectionMode: "explicit",
+      bookIds: ["b2"],
+    });
+    expect(cardOf("推薦書單")).toHaveTextContent("1 本");
+  });
+
+  it("drops the picks of a shelf switched back to every shared book", async () => {
+    const server = createShelfServer();
+    await openDialog(server);
+    await press("建立書單");
+    fireEvent.click(sourceRadio(/自選書籍/));
+    await press("挑選書籍");
+    fireEvent.click(screen.getByRole("checkbox", { name: /書 b2/ }));
+    await press("確定（1 本）");
+    fireEvent.click(sourceRadio(/所有已開放的書/));
+    await press("建立書單");
+
+    expect(server.createPublicShelf).toHaveBeenCalledWith(USER_ID, {
+      title: TITLE,
+      expiresDays: 30,
+    });
+  });
+
+  it("closes the window through the X of the picker, creating nothing", async () => {
+    const server = createShelfServer();
+    const { onClose } = await openDialog(server);
+    await press("建立書單");
+    fireEvent.click(sourceRadio(/自選書籍/));
+    await press("挑選書籍");
+    expect(screen.getByRole("heading")).toHaveTextContent("挑選書籍");
+
+    await press("關閉");
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(server.createPublicShelf).not.toHaveBeenCalled();
+  });
+
+  it("disables the form's buttons and says 儲存中… while the shelf is being created", async () => {
+    const server = createShelfServer();
+    await openDialog(server);
+    await press("建立書單");
+    const write = holdNext(server.createPublicShelf);
+    await press("建立書單");
+
+    expect(button("建立中…")).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("儲存中…");
+    expect(sourceRadio(/自選書籍/)).toBeDisabled();
+    expect(button("關閉")).toBeEnabled();
+    expect(titleInput()).toBeEnabled();
+
+    await write.pass();
+    expect(cardOf(TITLE)).toBeInTheDocument();
+  });
+
+  /** The create screen with its creation sent and not answered, and the focus on 返回. */
+  async function startCreating() {
+    const server = createShelfServer();
+    const view = await openDialog(server);
+    await press("建立書單");
+    const write = holdNext(server.createPublicShelf);
+    await press("建立書單");
+    button("返回書單列表").focus();
+    return { server, write, ...view };
+  }
+  const expectScreen = (name: string) =>
+    expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+
+  it("ignores 返回 until a creation is answered, then shows why it failed and lets it go", async () => {
+    const { server, write } = await startCreating();
+
+    await press("返回書單列表");
+    expectScreen("建立書單");
+    // `aria-disabled`, not `disabled`, which would drop the focus.
+    expect(button("返回書單列表")).toHaveAttribute("aria-disabled", "true");
+    expect(button("返回書單列表")).toHaveFocus();
+
+    await write.fail(new ApiError("INVALID_PAYLOAD", "refused"));
+    expectScreen("建立書單");
+    expect(screen.getByRole("alert")).toHaveTextContent("建立失敗");
+    expect(button("返回書單列表")).not.toHaveAttribute("aria-disabled");
+    expect(button("返回書單列表")).toHaveFocus();
+
+    await press("返回書單列表");
+    expectScreen("公開書櫃分享");
+    expect(server.createPublicShelf).toHaveBeenCalledTimes(1);
+  });
+
+  it("lands on the list with the new shelf when 返回 was pressed while creating", async () => {
+    const { server, write } = await startCreating();
+    await press("返回書單列表");
+
+    await write.pass();
+
+    expectScreen("公開書櫃分享");
+    expect(screen.getByText(/書單建立好了/)).toBeInTheDocument();
+    expect(cardOf(TITLE)).toBeInTheDocument();
+    expect(server.createPublicShelf).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      way: "Escape",
+      close: () => fireEvent.keyDown(window, { key: "Escape" }),
+    },
+    { way: "the X", close: () => press("關閉") },
+  ])("closes at once through $way while creating", async ({ close }) => {
+    const { onClose } = await startCreating();
+
+    await close();
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a refused creation in 繁體中文 and keeps the form with its draft", async () => {
+    const error = new ApiError("MAX_SHELVES_REACHED", "limit reached");
+    const server = createShelfServer();
+    server.createPublicShelf.mockRejectedValueOnce(error);
+    await openDialog(server);
+    await press("建立書單");
+    typeTitle("推薦書單");
+    await press("建立書單");
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      publicShelfErrorMessage(error, "建立失敗"),
+    );
+    expect(titleInput()).toHaveValue("推薦書單");
+    expect(button("建立書單")).toBeEnabled();
+    expect(screen.queryByText(/書單建立好了/)).not.toBeInTheDocument();
+  });
+});
+
+/** See the header → "Refused writes". */
+describe("PublicShareDialog · refused writes never advance the UI", () => {
+  async function openOnlyShelf() {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    await openDialog(server);
+    await openEdit(TITLE);
+    return server;
   }
 
-  describe("revoking the public link", () => {
+  describe("deleting a shelf", () => {
     // The security-critical assertion: the snapshot is still being served, so a
     // refused DELETE must not let the UI claim the link is closed.
-    it("keeps the active shelf on screen when the server refuses the revocation", async () => {
-      const apiClient = makeActiveApiClient({
-        deletePublicShelf: vi
-          .fn()
-          .mockRejectedValue(
-            new ApiError("RATE_LIMITED", "too many requests", 45),
-          ),
-      });
-      await renderSettledDialog(apiClient);
+    it("keeps the shelf on screen when the server refuses the deletion", async () => {
+      const server = await openOnlyShelf();
+      server.deletePublicShelf.mockRejectedValueOnce(
+        new ApiError("RATE_LIMITED", "too many requests", 45),
+      );
 
-      await confirmAction("關閉公開分享");
+      await press("關閉公開分享");
+      await press("確定關閉");
 
       // PRODUCTION-LITERAL PIN (see the copy-pin unit test for the full table).
       expect(screen.getByRole("alert")).toHaveTextContent(
         "嘗試次數過多，請於 45 秒後再試",
       );
+      expect(button("關閉公開分享")).toBeEnabled();
       expect(
-        screen.getByRole("button", { name: "關閉公開分享" }),
+        screen.getByDisplayValue(publicUrl("tok-abc")),
       ).toBeInTheDocument();
-      expect(
-        screen.getByDisplayValue("https://pwa.example/public/tok-abc"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "啟用公開書櫃" }),
-      ).not.toBeInTheDocument();
+
+      // The list still holds it too.
+      await press("返回書單列表");
+      expect(cardOf(TITLE)).toBeInTheDocument();
     });
 
     it.each([
       { code: "FORBIDDEN", detail: "not your shelf" },
       { code: "SHELF_NOT_FOUND", detail: "shelf not found" },
-      { code: "KV_WRITE_FAILED", detail: "internal server error" },
+      { code: "INVALID_PAYLOAD", detail: "invalid payload" },
     ])(
       "reports a $code refusal in 繁體中文 and keeps the link live",
       async ({ code, detail }) => {
         const error = new ApiError(code, detail);
-        await renderSettledDialog(
-          makeActiveApiClient({
-            deletePublicShelf: vi.fn().mockRejectedValue(error),
-          }),
-        );
+        const server = await openOnlyShelf();
+        server.deletePublicShelf.mockRejectedValueOnce(error);
 
-        await confirmAction("關閉公開分享");
+        await press("關閉公開分享");
+        await press("確定關閉");
 
         const alert = screen.getByRole("alert");
         expect(alert).toHaveTextContent(
@@ -564,274 +1074,181 @@ describe("PublicShareDialog · refused writes never advance the UI", () => {
         // Raw server English never reaches the user.
         expect(alert).not.toHaveTextContent(detail);
         expect(alert).not.toHaveTextContent(code);
-        expect(
-          screen.queryByRole("button", { name: "啟用公開書櫃" }),
-        ).not.toBeInTheDocument();
+        expect(button("關閉公開分享")).toBeInTheDocument();
       },
     );
 
-    it("returns to the empty state only after the server confirms the revocation", async () => {
-      const apiClient = makeActiveApiClient();
-      await renderSettledDialog(apiClient);
+    it("asks first, and returns to the list only once the server confirmed", async () => {
+      const server = await openOnlyShelf();
+      const write = holdNext(server.deletePublicShelf);
 
-      await confirmAction("關閉公開分享");
+      await press("關閉公開分享");
+      expect(server.deletePublicShelf).not.toHaveBeenCalled();
+      await press("取消");
+      expect(server.deletePublicShelf).not.toHaveBeenCalled();
+      await press("關閉公開分享");
+      await press("確定關閉");
 
-      expect(apiClient.deletePublicShelf).toHaveBeenCalledWith(
-        "user-1",
-        "shelf-1",
-      );
-      expect(
-        screen.getByRole("button", { name: "啟用公開書櫃" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "關閉公開分享" }),
-      ).not.toBeInTheDocument();
+      expect(server.deletePublicShelf).toHaveBeenCalledWith(USER_ID, "shelf-1");
+      expect(titleInput()).toBeInTheDocument();
+      await write.pass();
+      expect(screen.getByText("還沒有分享書單")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
 
   describe("title / expiry writes", () => {
+    it("debounces the title so only the last keystroke is sent", async () => {
+      const server = await openOnlyShelf();
+
+      typeTitle("新");
+      await settle(500);
+      typeTitle("新標題");
+      await settle(999);
+      expect(server.updatePublicShelf).not.toHaveBeenCalled();
+
+      await settle(1);
+      expect(server.updatePublicShelf.mock.calls).toEqual([
+        [USER_ID, "shelf-1", { title: "新標題" }],
+      ]);
+    });
+
     it("keeps the typed title and offers 重試儲存 when the write is refused", async () => {
       const error = new ApiError("RATE_LIMITED", "too many requests", 90);
-      const apiClient = makeActiveApiClient({
-        updatePublicShelf: vi.fn().mockRejectedValue(error),
-      });
-      const input = await renderSettledDialog(apiClient);
+      const server = await openOnlyShelf();
+      server.updatePublicShelf.mockRejectedValueOnce(error);
 
-      vi.useFakeTimers();
-      fireEvent.change(input, { target: { value: "新標題" } });
-      await act(async () => {
-        vi.advanceTimersByTime(1000);
-      });
+      typeTitle("新標題");
+      await settle(1000);
 
       // The user's value survives — it is reported as unsaved, not discarded.
-      expect(input).toHaveValue("新標題");
+      expect(titleInput()).toHaveValue("新標題");
       expect(screen.getByRole("alert")).toHaveTextContent(
         publicShelfSaveErrorMessage(error),
       );
-      expect(
-        screen.getByRole("button", { name: "重試儲存" }),
-      ).toBeInTheDocument();
+      expect(button("重試儲存")).toBeInTheDocument();
     });
 
     it("stays quiet while the write is still queued or in flight", async () => {
-      const deferred = createDeferred<{ shelf: PublicShelf }>();
-      const apiClient = makeActiveApiClient({
-        updatePublicShelf: vi.fn().mockReturnValue(deferred.promise),
-      });
-      const input = await renderSettledDialog(apiClient);
-
-      vi.useFakeTimers();
-      fireEvent.change(input, { target: { value: "新標題" } });
+      const server = await openOnlyShelf();
+      const write = holdNext(server.updatePublicShelf);
 
       // Queued: diverged from the server, but nothing has failed yet.
+      typeTitle("新標題");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByText(UNSAVED_NOTICE)).not.toBeInTheDocument();
 
-      await act(async () => {
-        vi.advanceTimersByTime(1000);
-      });
-
       // In flight: still no notice.
-      expect(apiClient.updatePublicShelf).toHaveBeenCalledTimes(1);
+      await settle(1000);
+      expect(server.updatePublicShelf).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-      await act(async () => {
-        deferred.resolve({ shelf: { ...SHELF, title: "新標題" } });
-      });
-
+      await write.pass();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
-    it("re-sends only the diverged title on 重試儲存 and clears the notice on success", async () => {
-      const updatePublicShelf = vi
-        .fn()
-        .mockRejectedValueOnce(
+    // Echoing an unchanged expiresDays back would silently extend the shelf's lifetime.
+    it.each([
+      {
+        field: "title",
+        edit: async () => {
+          typeTitle("新標題");
+          await settle(1000);
+        },
+        body: { title: "新標題" },
+      },
+      {
+        field: "expiry",
+        edit: () => chooseExpiry("7"),
+        body: { expiresDays: 7 },
+      },
+    ])(
+      "re-sends only the diverged $field on 重試儲存 and clears the notice",
+      async ({ edit, body }) => {
+        const server = await openOnlyShelf();
+        server.updatePublicShelf.mockRejectedValueOnce(
           new ApiError("RATE_LIMITED", "too many requests", 45),
-        )
-        .mockResolvedValue({ shelf: { ...SHELF, title: "新標題" } });
-      const input = await renderSettledDialog(
-        makeActiveApiClient({ updatePublicShelf }),
-      );
+        );
+        await edit();
 
-      vi.useFakeTimers();
-      fireEvent.change(input, { target: { value: "新標題" } });
-      await act(async () => {
-        vi.advanceTimersByTime(1000);
-      });
+        await press("重試儲存");
+        await settle(WRITE_GAP_MS);
 
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "重試儲存" }));
-      });
-
-      // Echoing the unchanged expiresDays would silently extend the shelf's
-      // lifetime, so the retry payload carries the title alone.
-      expect(updatePublicShelf).toHaveBeenCalledTimes(2);
-      expect(updatePublicShelf).toHaveBeenLastCalledWith("user-1", "shelf-1", {
-        title: "新標題",
-      });
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(input).toHaveValue("新標題");
-    });
-
-    it("re-sends only the diverged expiry, leaving the title out of the payload", async () => {
-      const updatePublicShelf = vi
-        .fn()
-        .mockRejectedValueOnce(
-          new ApiError("RATE_LIMITED", "too many requests", 45),
-        )
-        .mockResolvedValue({ shelf: { ...SHELF, expiresDays: 7 } });
-      await renderSettledDialog(makeActiveApiClient({ updatePublicShelf }));
-
-      await act(async () => {
-        fireEvent.change(screen.getByRole("combobox"), {
-          target: { value: "7" },
-        });
-      });
-
-      expect(updatePublicShelf).toHaveBeenLastCalledWith("user-1", "shelf-1", {
-        expiresDays: 7,
-      });
-      expect(
-        screen.getByRole("button", { name: "重試儲存" }),
-      ).toBeInTheDocument();
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "重試儲存" }));
-      });
-
-      expect(updatePublicShelf).toHaveBeenCalledTimes(2);
-      expect(updatePublicShelf).toHaveBeenLastCalledWith("user-1", "shelf-1", {
-        expiresDays: 7,
-      });
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    });
+        expect(server.updatePublicShelf.mock.calls).toEqual([
+          [USER_ID, "shelf-1", body],
+          [USER_ID, "shelf-1", body],
+        ]);
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      },
+    );
 
     it("rejects a blank title client-side, without spending an API call", async () => {
-      const apiClient = makeActiveApiClient();
-      const input = await renderSettledDialog(apiClient);
+      const server = await openOnlyShelf();
 
-      vi.useFakeTimers();
-      fireEvent.change(input, { target: { value: "   " } });
-      await act(async () => {
-        vi.advanceTimersByTime(1000);
-      });
-
-      expect(apiClient.updatePublicShelf).not.toHaveBeenCalled();
+      typeTitle("   ");
+      await settle(1000);
       expect(screen.getByRole("alert")).toHaveTextContent(BLANK_TITLE_MESSAGE);
 
       // The retry affordance must not smuggle the blank title out either.
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "重試儲存" }));
-      });
-
-      expect(apiClient.updatePublicShelf).not.toHaveBeenCalled();
+      await press("重試儲存");
+      await settle(WRITE_GAP_MS);
+      expect(server.updatePublicShelf).not.toHaveBeenCalled();
       expect(screen.getByRole("alert")).toHaveTextContent(BLANK_TITLE_MESSAGE);
     });
   });
 
-  describe("load / create / reset failures", () => {
-    it("reports a refused initial load in 繁體中文 instead of the bare 載入失敗 placeholder", async () => {
-      const error = new ApiError("USER_NOT_FOUND", "user not found");
-      const apiClient = {
-        listPublicShelves: vi.fn().mockRejectedValue(error),
-      } as unknown as ApiClient;
-      renderDialog(apiClient);
+  describe("resetting the link", () => {
+    it("reports a refused reset in 繁體中文 and keeps the current link", async () => {
+      const error = new ApiError("INVALID_PAYLOAD", "invalid payload");
+      const server = await openOnlyShelf();
+      server.resetPublicShelfToken.mockRejectedValueOnce(error);
 
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent(
-        publicShelfErrorMessage(error, "載入失敗"),
-      );
-      expect(screen.queryByText("載入失敗")).not.toBeInTheDocument();
-    });
-
-    it("reports a refused creation in 繁體中文 and keeps the create form open", async () => {
-      const error = new ApiError("MAX_SHELVES_REACHED", "limit reached");
-      const apiClient = {
-        listPublicShelves: vi.fn().mockResolvedValue({ shelves: [] }),
-        createPublicShelf: vi.fn().mockRejectedValue(error),
-      } as unknown as ApiClient;
-      renderDialog(apiClient);
-      const createBtn = await screen.findByRole("button", {
-        name: "啟用公開書櫃",
-      });
-
-      await act(async () => {
-        fireEvent.click(createBtn);
-      });
-
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        publicShelfErrorMessage(error, "建立失敗"),
-      );
-      expect(
-        screen.getByRole("button", { name: "啟用公開書櫃" }),
-      ).toBeInTheDocument();
-    });
-
-    it("reports a refused token reset in 繁體中文 and keeps the current link", async () => {
-      const error = new ApiError("KV_WRITE_FAILED", "internal server error");
-      await renderSettledDialog(
-        makeActiveApiClient({
-          resetPublicShelfToken: vi.fn().mockRejectedValue(error),
-        }),
-      );
-
-      await confirmAction("重設網址");
+      await press("重設網址");
+      await press("確定重設");
 
       expect(screen.getByRole("alert")).toHaveTextContent(
         publicShelfErrorMessage(error, "重設失敗"),
       );
       expect(
-        screen.getByDisplayValue("https://pwa.example/public/tok-abc"),
+        screen.getByDisplayValue(publicUrl("tok-abc")),
       ).toBeInTheDocument();
+    });
+
+    it("asks first, and swaps in the new link after a confirmed reset", async () => {
+      const server = await openOnlyShelf();
+
+      await press("重設網址");
+      expect(server.resetPublicShelfToken).not.toHaveBeenCalled();
+      await press("確定重設");
+
+      expect(
+        screen.getByDisplayValue(publicUrl("tok-new")),
+      ).toBeInTheDocument();
+      expect(screen.queryByDisplayValue(publicUrl("tok-abc"))).toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
+});
 
-  // The counterpart of the failure paths above: a confirmed write is exactly
-  // when the UI is allowed to move on.
-  describe("confirmed writes", () => {
-    it("shows the public link once the server confirms the creation", async () => {
-      const apiClient = makeActiveApiClient({
-        listPublicShelves: vi.fn().mockResolvedValue({ shelves: [] }),
-        createPublicShelf: vi.fn().mockResolvedValue({ shelf: SHELF }),
-      });
-      renderDialog(apiClient);
-      const createBtn = await screen.findByRole("button", {
-        name: "啟用公開書櫃",
-      });
-
-      await act(async () => {
-        fireEvent.click(createBtn);
-      });
-
-      expect(apiClient.createPublicShelf).toHaveBeenCalledWith("user-1", {
-        title: "小明 的公開書櫃",
-        expiresDays: 30,
-      });
-      expect(
-        screen.getByDisplayValue("https://pwa.example/public/tok-abc"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    });
-
-    it("swaps in the new link after a confirmed token reset", async () => {
-      await renderSettledDialog(
-        makeActiveApiClient({
-          resetPublicShelfToken: vi
-            .fn()
-            .mockResolvedValue({ shelf: { ...SHELF, shareToken: "tok-new" } }),
-        }),
+describe("PublicShareDialog · link origin", () => {
+  it("builds the link with the self-hoster's PWA origin", async () => {
+    const server = createShelfServer({ shelves: [makeShelf()] });
+    await act(async () => {
+      render(
+        <PublicShareDialog
+          userId={USER_ID}
+          apiClient={server.client}
+          defaultDisplayName="小明"
+          pwaOrigin="https://books.example"
+          onClose={vi.fn()}
+        />,
       );
-
-      await confirmAction("重設網址");
-
-      expect(
-        screen.getByDisplayValue("https://pwa.example/public/tok-new"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByDisplayValue("https://pwa.example/public/tok-abc"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
+    await settle();
+
+    expect(server.getPublicShelfUrl).toHaveBeenCalledWith(
+      "tok-abc",
+      "https://books.example",
+    );
   });
 });

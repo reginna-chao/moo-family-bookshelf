@@ -69,7 +69,7 @@ describe("removedBooksNotice", () => {
 describe("autoSharedBooksNotice", () => {
   it("pins the user-visible copy", () => {
     expect(autoSharedBooksNotice(3)).toBe(
-      "已自動開放 3 本新加入個人書櫃的書給家人，也會出現在你的公開書櫃",
+      "已自動開放 3 本新加入個人書櫃的書給家人，也會出現在內容設為「所有已開放的書」的公開書單",
     );
   });
 });
@@ -191,7 +191,7 @@ describe("PersonalShelfSyncNotices", () => {
       />,
     );
     expect(screen.getByRole("status").textContent).toBe(
-      "已自動開放 2 本新加入個人書櫃的書給家人，也會出現在你的公開書櫃",
+      "已自動開放 2 本新加入個人書櫃的書給家人，也會出現在內容設為「所有已開放的書」的公開書單",
     );
   });
 

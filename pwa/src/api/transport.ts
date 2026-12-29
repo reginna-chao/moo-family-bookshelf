@@ -1,22 +1,21 @@
 /** The HTTP layer of `ApiClient`: auth header, GET dedup and the one 401 → token-refresher retry.
  *  Response-handling rationale: docs/architecture.md → API client 的回應處理. */
 
+import {
+  InflightGets,
+  type GetOptions,
+} from "moo-family-bookshelf-shared/api/inflightGets";
 import { readEnvelope } from "moo-family-bookshelf-shared/api/readEnvelope";
 import type { ApiResponse } from "moo-family-bookshelf-shared/api/types";
 
-/** Options of a GET. `fresh`: never share a same-URL GET already in flight; wait for it to settle (its
- *  answer ignored), then send a new one — or share one registered meanwhile, sent after this call. */
-export interface GetOptions {
-  fresh?: boolean;
-}
+export type { GetOptions };
 
 export class ApiTransport {
   private readonly getBaseUrl: () => string;
   private authToken: string | null = null;
   private tokenRefresher: (() => Promise<string | null>) | null = null;
   private refreshing: Promise<string | null> | null = null;
-  /** In-flight GET request deduplication map: URL -> Promise */
-  private inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
+  private inflightGets = new InflightGets();
 
   /** A getter, not a snapshot: `ApiClient.setEndpoint` can change the base URL later. */
   constructor(getBaseUrl: () => string) {
@@ -42,35 +41,12 @@ export class ApiTransport {
     const url = `${this.getBaseUrl()}${path}`;
 
     if (method === "GET" && !isRetry) {
-      return this.sharedGet<T>(url, init, opts?.fresh === true);
+      return this.inflightGets.share(url, opts, () =>
+        this.doRequest<T>(url, init),
+      );
     }
 
     return this.doRequest<T>(url, init, isRetry);
-  }
-
-  /** Concurrent GETs to one URL share a single request; a `fresh` one first lets the shared request
-   *  settle, then sends its own (see `GetOptions`). */
-  private async sharedGet<T>(
-    url: string,
-    init: RequestInit | undefined,
-    fresh: boolean,
-  ): Promise<ApiResponse<T>> {
-    const existing = this.inflightGets.get(url);
-    if (existing && !fresh) return existing as Promise<ApiResponse<T>>;
-    if (existing) {
-      await existing.catch(() => undefined);
-      // A GET registered while we waited was sent after this call, so its answer is new enough.
-      const newer = this.inflightGets.get(url);
-      if (newer && newer !== existing) return newer as Promise<ApiResponse<T>>;
-    }
-    const promise = this.doRequest<T>(url, init);
-    this.inflightGets.set(url, promise as Promise<ApiResponse<unknown>>);
-    try {
-      return await promise;
-    } finally {
-      // A fresh GET may already hold this URL's slot; remove only our own entry.
-      if (this.inflightGets.get(url) === promise) this.inflightGets.delete(url);
-    }
   }
 
   private async doRequest<T>(

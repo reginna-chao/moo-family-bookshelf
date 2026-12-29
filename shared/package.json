@@ -6,6 +6,7 @@
   "exports": {
     "./account/*": "./src/account/*",
     "./api/*": "./src/api/*",
+    "./async/*": "./src/async/*",
     "./borrow/*": "./src/borrow/*",
     "./config/*": "./src/config/*",
     "./crypto/*": "./src/crypto/*",

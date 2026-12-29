@@ -12,7 +12,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 const MAX_LINES = 200;
 const MAX_LINES_LEGACY_CEILINGS = {
   "src/api/auth-refresh.ts": 290,
-  "src/api/client.ts": 580,
+  "src/api/client.ts": 574,
   "src/content/index.ts": 400,
   "src/content/mobileLayout.ts": 257,
   "src/content/readmoo-lend.ts": 255,
@@ -23,9 +23,7 @@ const MAX_LINES_LEGACY_CEILINGS = {
   "src/dialog/OverflowMenu.tsx": 206,
   "src/dialog/PatternLock.tsx": 244,
   "src/dialog/PersonalShelf.tsx": 384,
-  "src/dialog/PublicShareDialog.tsx": 413,
   "src/dialog/onboardingFlow.ts": 323,
-  "src/dialog/usePublicShelfActions.ts": 278,
   "src/dialog/useVerificationPrompt.ts": 296,
 };
 

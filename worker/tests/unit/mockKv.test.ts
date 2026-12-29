@@ -34,6 +34,10 @@
  * that because no production code passes an absolute `expiration`; if that
  * changes, this gap has to close before the caller can be trusted.
  *
+ * `get` types: `"stream"` must hand back a real, unread `ReadableStream`, or
+ * `null` for a missing key. Production uses it as an existence check that cancels
+ * the stream, so a string here would throw on `.cancel()` in every caller.
+ *
  * `list` paging (#431): revoke-all lists `tokenidx:{userId}:` and deletes every
  * hash it names, so a mock `list` that ignored `prefix` would hand production
  * another account's (or another family's) keys and let a test go green while
@@ -249,6 +253,44 @@ describe("getPutTtl", () => {
     expect(getPutTtl(kv, KEY)).toBeUndefined();
     expect(getPutTtl(otherKv, KEY)).toBe(900);
   });
+});
+
+describe("createMockKV get", () => {
+  const VALUE = JSON.stringify({ title: "我的公開書櫃" });
+
+  it.each([
+    ["no type", undefined, VALUE],
+    ["text", "text", VALUE],
+    ["json", "json", { title: "我的公開書櫃" }],
+    ["{ type: json }", { type: "json" }, { title: "我的公開書櫃" }],
+  ])("returns the stored value for %s", async (_label, type, expected) => {
+    await kv.put(KEY, VALUE);
+
+    expect(await kv.get(KEY, type as "text")).toEqual(expected);
+  });
+
+  it.each([["stream" as const], [{ type: "stream" as const }]])(
+    "returns an unread, cancellable stream of the value for %j",
+    async (type) => {
+      await kv.put(KEY, VALUE);
+
+      const stream = await kv.get(KEY, type as "stream");
+      expect(stream).toBeInstanceOf(ReadableStream);
+      expect(await new Response(stream).text()).toBe(VALUE);
+
+      // A second read is a fresh stream, and cancelling it leaves the value alone.
+      const again = await kv.get(KEY, type as "stream");
+      await again?.cancel();
+      expect(await kv.get(KEY)).toBe(VALUE);
+    },
+  );
+
+  it.each(["text", "json", "stream"])(
+    "returns null for a missing key read as %s",
+    async (type) => {
+      expect(await kv.get(OTHER_KEY, type as "text")).toBeNull();
+    },
+  );
 });
 
 describe("createMockKV list", () => {

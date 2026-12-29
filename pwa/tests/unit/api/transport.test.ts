@@ -4,9 +4,9 @@ import { ApiTransport, type GetOptions } from "@/api/transport";
 /**
  * ApiTransport (PWA): GET sharing and the `fresh` GET.
  *
- * Concurrent plain GETs to one URL share a single request. A `fresh` GET (`{ fresh: true }`, the
- * notification-tap refresh of the borrow list) never takes the answer of a GET that started before
- * it: when one is in flight it waits for that one to settle — its result, an error envelope or a
+ * Concurrent plain GETs to one URL share a single request. A `fresh` GET (`{ fresh: true }`: the
+ * public-shelf list, the notification-tap refresh of the borrow list) never takes the answer of a GET
+ * that started before it: when one is in flight it waits for that one to settle — its result, an error envelope or a
  * rejection all ignored — then sends its own and registers it, so a plain GET started after it
  * shares the new request. Two fresh GETs waiting on the same old request end up sharing one new
  * request (the second finds the first's registration). An entry is removed only by the request

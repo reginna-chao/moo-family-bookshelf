@@ -34,6 +34,14 @@ export function getPutTtl(kv: KVNamespace, key: string): number | undefined {
   return ttlRegistry.get(kv)?.get(key);
 }
 
+/** The read type of a `get`: the bare string form or the `{ type }` option. */
+function readType(opts: unknown): unknown {
+  if (typeof opts === "object" && opts !== null && "type" in opts) {
+    return opts.type;
+  }
+  return opts;
+}
+
 /** Lexicographic key order for `list` — see `createMockKV`'s JSDoc → "`list`". */
 function compareKeyNames(a: string, b: string): number {
   if (a < b) return -1;
@@ -81,6 +89,11 @@ function compareKeyNames(a: string, b: string): number {
  * silently redefine what the test infrastructure accepts, so the check would
  * pass by construction.
  *
+ * `get(key, type)` models `"text"` (the default), `"json"` and `"stream"`: a
+ * stream read of an existing key returns a real, unread `ReadableStream` of the
+ * value's UTF-8 bytes, a missing key returns `null`. Each call is one read
+ * whatever the type. `"arrayBuffer"` is not modelled (it returns the string).
+ *
  * `list({ prefix, limit, cursor })` models the platform's paging: keys sorted
  * lexicographically (by UTF-16 code unit — the same order as UTF-8 bytes for
  * every key this suite builds), filtered by `prefix`, `limit` per page (default
@@ -104,11 +117,10 @@ export function createMockKV(): KVNamespace {
   const kv = {
     get: async (key: string, opts?: unknown) => {
       const value = store.get(key) ?? null;
-      if (opts === "json" && value) return JSON.parse(value);
-      if (typeof opts === "object" && opts !== null && "type" in opts) {
-        const o = opts as { type: string };
-        if (o.type === "json" && value) return JSON.parse(value);
-      }
+      if (value === null) return null;
+      const type = readType(opts);
+      if (type === "stream") return new Blob([value]).stream();
+      if (type === "json" && value) return JSON.parse(value);
       return value;
     },
     put: async (key: string, value: string, opts?: MockPutOptions) => {

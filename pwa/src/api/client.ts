@@ -2,13 +2,10 @@
  *  Response-handling rationale: docs/architecture.md → API client 的回應處理. */
 
 import { validateEndpointUrl } from "moo-family-bookshelf-shared/api/endpointUrl";
-import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import {
   sanitizeFamilyBookshelfText,
   sanitizeFamilyGroupText,
   sanitizePersonalBooksText,
-  sanitizePublicShelfListText,
-  sanitizePublicShelfResultText,
 } from "moo-family-bookshelf-shared/api/entityText";
 import {
   sanitizeIssuedCredentials,
@@ -20,15 +17,16 @@ import { BoolFlag } from "moo-family-bookshelf-shared/api/types";
 import type {
   ApiResponse,
   BookEntry,
+  CreatePublicShelfBody,
   FamilyBookshelf,
   FamilyGroup,
   LookupResult,
   MemberSettingsPayload,
   PersonalBooks,
-  PublicShelf,
   PublicShelfData,
   SetVerifyBody,
   UnkickResult,
+  UpdatePublicShelfBody,
   VerifyInfo,
   VerifyPromptedInfo,
   VersionInfo,
@@ -44,10 +42,11 @@ import { assertHexId } from "moo-family-bookshelf-shared/api/hexId";
 import { currentSecretBody } from "moo-family-bookshelf-shared/api/currentSecretBody";
 import { DEFAULT_API_ENDPOINT } from "../constants";
 import { borrowRequestApi } from "./borrowRequestApi";
-import { sanitizeEnvelope, unwrap, unwrapVoid } from "./envelopeHelpers";
+import { sanitizeEnvelope } from "./envelopeHelpers";
 import { bindHttpVerbs } from "./httpVerbs";
 import { patchMemberSettings } from "./memberSettingsApi";
 import { pushSubscriptionApi } from "./pushSubscriptionApi";
+import { publicShelfApi } from "./publicShelfApi";
 import { fetchPublicShelf } from "./publicShelfFetch";
 import { ApiTransport, type GetOptions } from "./transport";
 import { fetchVersion } from "moo-family-bookshelf-shared/api/versionFetch";
@@ -401,58 +400,32 @@ export class ApiClient {
 
   // --- Public Shelf (v1.2.0) ---
 
-  async listPublicShelves(userId: string): Promise<{ shelves: PublicShelf[] }> {
-    assertHexId(userId, "userId");
-    const res = await this.http.get<{ shelves: PublicShelf[] }>(
-      `/api/user/${userId}/public-shelf`,
-    );
-    return sanitizeRecord(unwrap(res), sanitizePublicShelfListText);
+  /** The requests themselves live in `./publicShelfApi`; the methods below keep their names. */
+  private readonly publicShelf = publicShelfApi(this.http);
+
+  listPublicShelves(userId: string) {
+    return this.publicShelf.list(userId);
   }
 
-  async createPublicShelf(
-    userId: string,
-    body: { title: string; expiresDays: number | null },
-  ): Promise<{ shelf: PublicShelf }> {
-    assertHexId(userId, "userId");
-    const res = await this.http.post<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf`,
-      body,
-    );
-    return sanitizeRecord(unwrap(res), sanitizePublicShelfResultText);
+  createPublicShelf(userId: string, body: CreatePublicShelfBody) {
+    return this.publicShelf.create(userId, body);
   }
 
-  async updatePublicShelf(
+  updatePublicShelf(
     userId: string,
     shelfId: string,
-    body: { title?: string; expiresDays?: number | null },
-  ): Promise<{ shelf: PublicShelf }> {
-    assertHexId(userId, "userId");
-    const res = await this.http.put<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf/${shelfId}`,
-      body,
-    );
-    return sanitizeRecord(unwrap(res), sanitizePublicShelfResultText);
+    body: UpdatePublicShelfBody,
+  ) {
+    return this.publicShelf.update(userId, shelfId, body);
   }
 
-  async resetPublicShelfToken(
-    userId: string,
-    shelfId: string,
-  ): Promise<{ shelf: PublicShelf }> {
-    assertHexId(userId, "userId");
-    const res = await this.http.post<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf/${shelfId}/reset-token`,
-    );
-    return sanitizeRecord(unwrap(res), sanitizePublicShelfResultText);
+  resetPublicShelfToken(userId: string, shelfId: string) {
+    return this.publicShelf.resetToken(userId, shelfId);
   }
 
-  /** Revoke a public shelf; throws `ApiError` on refusal, and the caller MUST NOT then report the link
-   *  closed (the snapshot stays readable until this succeeds). */
-  async deletePublicShelf(userId: string, shelfId: string): Promise<void> {
-    assertHexId(userId, "userId");
-    const res = await this.http.del(
-      `/api/user/${userId}/public-shelf/${shelfId}`,
-    );
-    unwrapVoid(res);
+  /** Throws on refusal: the caller MUST NOT then report the link closed (`./publicShelfApi`). */
+  deletePublicShelf(userId: string, shelfId: string) {
+    return this.publicShelf.remove(userId, shelfId);
   }
 
   /** Bypasses `request()` (no auth, no dedup): the whole read lives in `fetchPublicShelf`. */

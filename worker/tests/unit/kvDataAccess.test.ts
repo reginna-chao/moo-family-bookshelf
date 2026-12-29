@@ -78,6 +78,7 @@ import {
   putPublicShelves,
   deletePublicShelves,
   getPublicSnapshot,
+  hasPublicSnapshot,
   deletePublicSnapshot,
 } from "../../src/kv/publicShelves";
 import {
@@ -322,6 +323,41 @@ describe("hasKickedTombstone", () => {
     );
 
     expect(await hasKickedTombstone(kv, FAMILY_ID, USER1)).toBe(false);
+  });
+});
+
+describe("hasPublicSnapshot", () => {
+  it("reports true from the key's PRESENCE alone, in one read, and cancels the stream", async () => {
+    const kv = createMockKV();
+    // Not JSON on purpose: the value is never decoded.
+    await kv.put(kvKeys.publicShelf(SHARE_TOKEN), "{not json");
+    const realGet = kv.get.bind(kv) as unknown as (
+      ...args: unknown[]
+    ) => Promise<ReadableStream | null>;
+    const cancels: unknown[] = [];
+    const get = vi.spyOn(kv, "get").mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      const stream = await realGet(...args);
+      if (stream) cancels.push(vi.spyOn(stream, "cancel"));
+      return stream;
+    }) as never);
+
+    expect(await hasPublicSnapshot(kv, SHARE_TOKEN)).toBe(true);
+
+    expect(get.mock.calls).toEqual([
+      [kvKeys.publicShelf(SHARE_TOKEN), "stream"],
+    ]);
+    expect(cancels).toHaveLength(1);
+    expect(cancels[0]).toHaveBeenCalledOnce();
+  });
+
+  it("reports false when the snapshot is gone, in one read", async () => {
+    const kv = createMockKV();
+
+    const log = watchKvOps(kv);
+    expect(await hasPublicSnapshot(kv, SHARE_TOKEN)).toBe(false);
+    expect(opCount(log)).toBe(1);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * KV operation budget — PUT /api/user/{id}/books.
+ * KV operation budget — PUT /api/user/{id}/books, and PATCH with public shelves.
  *
  * WHAT THIS FILE IS (issue #162). It pins the EXACT number AND identity of the
  * KV reads/writes one personal-shelf save performs TODAY, so any change to this
@@ -43,10 +43,14 @@
  *   for displayName. Real cost, NOT part of #160. A caller with no
  *   `member:{userId}` entry does not pay it.
  *
- * NOT SEEDED, deliberately: no `publicshelves:{userId}` record and no legacy
- * `publicSharing` field, so `updateAllPublicSnapshots` (routes/user.ts)
- * writes zero `public:{shareToken}` snapshots. This budget is therefore the
- * FLOOR of a books save; a user with N public shelves pays N extra writes.
+ * PUBLIC SHELVES. The first case seeds none, deliberately: no
+ * `publicshelves:{userId}` record and no legacy `publicSharing` field, so
+ * `refreshPublicSnapshots` (services/publicShelf.ts) does nothing and the numbers
+ * are the FLOOR of a books save. Each unexpired shelf then adds one read (is its
+ * snapshot still there?) and one write (the refresh), so five shelves cost 12 / 7 on
+ * PUT and 11 / 7 on PATCH, which reads no family record unless it renames. An
+ * expired shelf adds nothing. The snapshot keys are compared as a set: they run in
+ * parallel, so their order is not part of the budget.
  *
  * THE RATE LIMITING BINDINGS ARE INJECTED, deliberately: every production
  * deploy carries all four (worker/wrangler.toml), and a request sent without
@@ -68,10 +72,13 @@ import { hashAuthToken } from "../../../src/utils/crypto";
 import {
   BoolFlag,
   kvKeys,
+  MAX_PUBLIC_SHELVES,
   type BookEntry,
   type FamilyRecord,
+  type PublicShelf,
   type UserBooksRecord,
 } from "../../../src/kv/schema";
+import { writePublicSnapshot } from "../../../src/services/publicShelf";
 import { USER1, USER2 } from "../../helpers/ids";
 
 const FAMILY_ID = "abcd-1234";
@@ -131,24 +138,60 @@ async function seedMemberWithBooks(): Promise<string> {
   return seedAuthToken(kv, USER1);
 }
 
+/** The production maximum of shelves, each with its snapshot; `expired` turns the first one expired. */
+async function seedFullShelves(expired: boolean): Promise<string[]> {
+  const shelves = Array.from(
+    { length: MAX_PUBLIC_SHELVES },
+    (_, i): PublicShelf => ({
+      shelfId: `0000000${i}-0000-4000-8000-000000000000`,
+      shareToken: String(i).repeat(32),
+      title: `Shelf ${i}`,
+      expiresDays: null,
+      createdAt: PINNED_NOW,
+      expiresAt: null,
+      selectionMode: "all-shared",
+    }),
+  );
+  for (const shelf of shelves)
+    await writePublicSnapshot(kv, USER1, shelf, [
+      book(STORED_BOOK_ID, BoolFlag.TRUE),
+    ]);
+  if (expired) {
+    shelves[0] = { ...shelves[0], expiresDays: 7, expiresAt: PINNED_NOW - 1 };
+  }
+  await kv.put(kvKeys.publicShelves(USER1), JSON.stringify({ shelves }));
+  return shelves
+    .slice(expired ? 1 : 0)
+    .map((shelf) => kvKeys.publicShelf(shelf.shareToken));
+}
+
+const PUT_BODY = {
+  books: [
+    book(STORED_BOOK_ID, BoolFlag.TRUE),
+    book(NEW_BOOK_ID, BoolFlag.FALSE),
+  ],
+};
+const PATCH_BODY = {
+  changes: [{ bookId: STORED_BOOK_ID, isShared: BoolFlag.TRUE }],
+};
+
 /** The measured request plus the binding calls it made. */
-async function measuredRequest(token: string) {
+async function measuredRequest(
+  token: string,
+  method = "PUT",
+  body: unknown = PUT_BODY,
+) {
   const { bindings, calls } = createRateLimitBindings();
   const res = await app.request(
     PATH,
     {
-      method: "PUT",
+      method,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
         "cf-connecting-ip": CALLER_IP,
       },
-      body: JSON.stringify({
-        books: [
-          book(STORED_BOOK_ID, BoolFlag.TRUE),
-          book(NEW_BOOK_ID, BoolFlag.FALSE),
-        ],
-      }),
+      body: JSON.stringify(body),
     },
     { KV: kv, ...bindings },
   );
@@ -208,4 +251,53 @@ describe("KV budget: PUT /api/user/:id/books", () => {
       { name: "RATE_LIMIT_60_PER_MIN", key: `ratelimit:${CALLER_IP}` },
     ]);
   });
+});
+
+describe("KV budget: saving books with public shelves", () => {
+  const SAVES = [
+    { method: "PUT", body: PUT_BODY, familyReads: 1, floor: [7, 2] },
+    { method: "PATCH", body: PATCH_BODY, familyReads: 0, floor: [6, 2] },
+  ];
+  const CASES = SAVES.flatMap((save) => [
+    { ...save, label: "five unexpired shelves", expired: false, live: 5 },
+    { ...save, label: "one of five expired", expired: true, live: 4 },
+  ]);
+
+  it.each(CASES)(
+    "$method with $label adds one read and one write per unexpired shelf",
+    async ({ method, body, familyReads, floor, expired, live }) => {
+      const token = await seedMemberWithBooks();
+      const snapshotKeys = await seedFullShelves(expired);
+      expect(snapshotKeys).toHaveLength(live);
+
+      const ops = watchKvOps(kv);
+      const { res } = await measuredRequest(token, method, body);
+      expect(res.status).toBe(200);
+
+      const counter = `ratelimit:user:put-books:${USER1}:${HOUR_BUCKET}`;
+      expect(ops.getKeys().sort()).toEqual(
+        [
+          kvKeys.authToken(await hashAuthToken(token)),
+          counter,
+          kvKeys.user(USER1),
+          kvKeys.member(USER1),
+          kvKeys.publicShelves(USER1),
+          ...Array.from({ length: familyReads }, () =>
+            kvKeys.family(FAMILY_ID),
+          ),
+          kvKeys.accountDeleting(USER1),
+          ...snapshotKeys,
+        ].sort(),
+      );
+      expect(ops.putKeys().sort()).toEqual(
+        [counter, kvKeys.user(USER1), ...snapshotKeys].sort(),
+      );
+      expect(ops.deleteKeys()).toEqual([]);
+      // The totals docs/architecture.md states, spelled out.
+      expect([ops.getKeys().length, ops.putKeys().length]).toEqual([
+        floor[0] + live,
+        floor[1] + live,
+      ]);
+    },
+  );
 });

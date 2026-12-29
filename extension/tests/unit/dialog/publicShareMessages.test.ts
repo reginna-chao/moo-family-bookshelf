@@ -1,8 +1,17 @@
 import { describe, it, expect } from "vitest";
+import { WriteTimeoutError } from "moo-family-bookshelf-shared/async/serialWriteQueue";
 import { ApiError, AUTH_REFRESH_RATE_LIMITED } from "@/api/types";
 import {
+  EARLIER_WRITES_NOTICE,
+  LIST_REREAD_NOTICE,
+  lostEditNotice,
+  OUTCOME_UNKNOWN_MESSAGE,
+  publicShelfEditErrorMessage,
   publicShelfErrorMessage,
+  publicShelfRefusalMessage,
   publicShelfSaveErrorMessage,
+  shelfMissingNotice,
+  SHELF_NOT_FOUND_MESSAGE,
   UNSAVED_NOTICE,
   BLANK_TITLE_MESSAGE,
 } from "@/dialog/publicShareMessages";
@@ -50,14 +59,23 @@ const synthesizedRecoveryError = (message: string, retryAfter?: number) =>
 
 describe("publicShelfErrorMessage", () => {
   it.each([
-    ["INVALID_TITLE", "標題需為 1 至 60 個字"],
+    ["INVALID_TITLE", "書單名稱需為 1 至 60 個字"],
     ["INVALID_EXPIRES_DAYS", "過期時間選項無效，請重新選擇"],
-    ["MAX_SHELVES_REACHED", "已達公開書櫃數量上限"],
+    ["INVALID_BOOK_SELECTION", "這些書無法放進書單，請重新挑選"],
+    ["MAX_SHELVES_REACHED", "最多只能有 5 份書單"],
     ["SHELF_NOT_FOUND", "找不到這個公開書櫃，請重新開啟視窗"],
+    [
+      "PUBLIC_LINK_MISSING",
+      "這個連結目前打不開，暫時不能修改。請等一分鐘再試；還是不行的話，按「重設網址」換一個新連結。",
+    ],
     ["USER_NOT_FOUND", "請先同步個人書櫃，再啟用公開分享"],
     ["UNAUTHORIZED", "登入狀態已失效，請重新開啟書櫃"],
     ["FORBIDDEN", "沒有權限操作這個公開書櫃"],
     ["NETWORK_ERROR", "連線失敗，請檢查網路後再試"],
+    [
+      "WRITE_SERVER_CHANGED",
+      "伺服器已更換，這次變更沒有送出。請關閉視窗再重新開啟。",
+    ],
   ])("maps %s to its 繁體中文 wording", (code, expected) => {
     expect(
       publicShelfErrorMessage(
@@ -193,11 +211,66 @@ describe("publicShelfErrorMessage", () => {
   });
 });
 
+/** Writes that may have been carried out: no 「…失敗」 may stand in for them, on any of the write paths. */
+const UNKNOWN_OUTCOMES = [
+  { name: "a write timeout", error: new WriteTimeoutError() },
+  { name: "a lost connection", error: new ApiError("NETWORK_ERROR", "boom") },
+  { name: "a 5xx", error: new ApiError("KV_WRITE_FAILED", "boom") },
+  { name: "a prototype-chain key", error: new ApiError("__proto__", "boom") },
+  { name: "a plain Error", error: new Error("boom") },
+];
+
+describe("publicShelfRefusalMessage", () => {
+  it.each([
+    { code: "MAX_SHELVES_REACHED", expected: "最多只能有 5 份書單" },
+    { code: "INVALID_PAYLOAD", expected: "建立失敗" },
+  ])("gives the reason of a $code refusal", ({ code, expected }) => {
+    expect(
+      publicShelfRefusalMessage(new ApiError(code, "refused"), "建立失敗"),
+    ).toBe(expected);
+  });
+
+  it.each(UNKNOWN_OUTCOMES)("is empty for $name", ({ error }) => {
+    expect(publicShelfRefusalMessage(error, "建立失敗")).toBe("");
+  });
+});
+
+describe("publicShelfEditErrorMessage", () => {
+  const refused = new ApiError("INVALID_PAYLOAD", "refused");
+
+  it("names a refused button press, and says a refused save is not stored", () => {
+    expect(publicShelfEditErrorMessage(refused, "重新開放失敗")).toBe(
+      "重新開放失敗",
+    );
+    expect(publicShelfEditErrorMessage(refused)).toBe(
+      "儲存失敗（變更尚未儲存）",
+    );
+  });
+});
+
 describe("publicShelfSaveErrorMessage", () => {
   it("states the divergence alongside the mapped reason", () => {
     expect(
       publicShelfSaveErrorMessage(new ApiError("INVALID_TITLE", "bad title")),
-    ).toBe("標題需為 1 至 60 個字（變更尚未儲存）");
+    ).toBe("書單名稱需為 1 至 60 個字（變更尚未儲存）");
+  });
+
+  it("adds no suffix to the copy for PUBLIC_LINK_MISSING, a full sentence that says what to do", () => {
+    expect(
+      publicShelfSaveErrorMessage(
+        new ApiError("PUBLIC_LINK_MISSING", "snapshot missing"),
+      ),
+    ).toBe(
+      "這個連結目前打不開，暫時不能修改。請等一分鐘再試；還是不行的話，按「重設網址」換一個新連結。",
+    );
+  });
+
+  it("adds no suffix to the copy for WRITE_SERVER_CHANGED, which says it was not sent", () => {
+    expect(
+      publicShelfSaveErrorMessage(
+        new ApiError("WRITE_SERVER_CHANGED", "not sent"),
+      ),
+    ).toBe("伺服器已更換，這次變更沒有送出。請關閉視窗再重新開啟。");
   });
 
   it("states the divergence alongside the rate-limit countdown", () => {
@@ -208,26 +281,15 @@ describe("publicShelfSaveErrorMessage", () => {
     ).toBe("嘗試次數過多，請於 1 分 30 秒後再試（變更尚未儲存）");
   });
 
-  it("uses the 儲存失敗 fallback for an unmapped code", () => {
+  it("uses the 儲存失敗 fallback for a refusal without copy of its own", () => {
     expect(
-      publicShelfSaveErrorMessage(new ApiError("KV_WRITE_FAILED", "boom")),
+      publicShelfSaveErrorMessage(new ApiError("INVALID_PAYLOAD", "refused")),
     ).toBe("儲存失敗（變更尚未儲存）");
   });
 
-  // Pins the interpolation path from the header's "Prototype-chain keys": the old
-  // table rendered「[object Object]（變更尚未儲存）」here.
-  it("uses the 儲存失敗 fallback for __proto__ instead of interpolating Object.prototype", () => {
-    expect(
-      publicShelfSaveErrorMessage(
-        new ApiError("__proto__", "english server text"),
-      ),
-    ).toBe("儲存失敗（變更尚未儲存）");
-  });
-
-  it("always ends with the unsaved notice so the user knows the value is local-only", () => {
-    expect(publicShelfSaveErrorMessage(new Error("boom"))).toContain(
-      UNSAVED_NOTICE,
-    );
+  // 變更尚未儲存 may be untrue then.
+  it.each(UNKNOWN_OUTCOMES)("is empty for $name", ({ error }) => {
+    expect(publicShelfSaveErrorMessage(error)).toBe("");
   });
 
   it("keeps the verbatim auth-recovery copy and still states the divergence", () => {
@@ -254,6 +316,34 @@ describe("standalone notices", () => {
   });
 
   it("pins the client-side blank-title rejection wording", () => {
-    expect(BLANK_TITLE_MESSAGE).toBe("標題不可留白（變更尚未儲存）");
+    expect(BLANK_TITLE_MESSAGE).toBe("書單名稱不可留白（變更尚未儲存）");
+  });
+
+  it("pins the copy for a shelf deleted before its edit was sent", () => {
+    expect(SHELF_NOT_FOUND_MESSAGE).toBe("找不到這個公開書櫃，請重新開啟視窗");
+  });
+
+  it("pins the copy for a write of unknown outcome, and for the list read again after it", () => {
+    expect(OUTCOME_UNKNOWN_MESSAGE).toBe(
+      "沒有收到伺服器的確認，不確定有沒有成功。請檢查網路，再返回書單列表，內容會重新讀取。",
+    );
+    expect(LIST_REREAD_NOTICE).toBe(
+      "有一次變更沒有收到伺服器的確認，書單已經重新讀取，請看一下內容對不對。",
+    );
+  });
+
+  it("pins the copy for a list read before earlier writes were done", () => {
+    expect(EARLIER_WRITES_NOTICE).toBe(
+      "之前的變更還在儲存，處理完後列表會自動更新。更新前不能編輯、重新開放或複製連結。",
+    );
+  });
+
+  it("names the shelf in both notices about a missing one", () => {
+    expect(shelfMissingNotice("甲")).toBe(
+      "找不到「甲」，可能已經在別的裝置刪除了。",
+    );
+    expect(lostEditNotice("甲")).toBe(
+      "伺服器找不到「甲」，剛才的修改沒有儲存。",
+    );
   });
 });

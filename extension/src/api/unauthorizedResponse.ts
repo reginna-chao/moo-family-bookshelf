@@ -1,5 +1,5 @@
-/** The envelopes a 401 ends in when no retry happens, split out of `transport.ts` to keep it under
- *  its line cap. See docs/architecture.md → 認證更新與冷卻. */
+/** The envelopes `transport.ts` answers with when a 401 is not retried or a GET is not sent at all,
+ *  split out of it to keep it under its line cap. See docs/architecture.md → 認證更新與冷卻. */
 
 import { buildRateLimitMessage } from "./rateLimitMessage";
 import { synthesizeError } from "./synthesizedError";
@@ -12,6 +12,13 @@ export function unauthorizedFailure<T>(json: ApiResponse<T>): ApiResponse<T> {
       code: "UNAUTHORIZED",
       message: "Authentication failed",
     },
+  };
+}
+
+/** A GET that waited until its client was on another server; `NETWORK_ERROR`, as it got no reply either. */
+export function serverLeftFailure(): ApiResponse<never> {
+  return {
+    error: { code: "NETWORK_ERROR", message: "not sent: the server changed" },
   };
 }
 

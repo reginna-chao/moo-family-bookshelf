@@ -25,7 +25,7 @@ const AUTO_SYNC_HINT = `開啟個人書櫃時，距離上次同步超過這段�
 
 const ICON_SIZE_HINT = `在讀墨頁面顯示的家庭書櫃按鈕大小。${ACCOUNT_SETTINGS_FOLLOWS_ACCOUNT}`;
 
-const NEW_BOOK_DEFAULT_HINT = `打開後，同步時個人書櫃裡還沒有的書（例如新買的書、從封存移回書櫃的書）會自動開放給家人，也會出現在你的公開書櫃。第一次同步，或一次新增超過 ${AUTO_SHARE_MAX_NEW} 本書時，不會自動開放，封存的書也不會`;
+const NEW_BOOK_DEFAULT_HINT = `打開後，同步時個人書櫃裡還沒有的書（例如新買的書、從封存移回書櫃的書）會自動開放給家人，也會出現在內容設為「所有已開放的書」的公開書單。第一次同步，或一次新增超過 ${AUTO_SHARE_MAX_NEW} 本書時，不會自動開放，封存的書也不會`;
 
 function switchTrackClass(on: boolean): string {
   return on ? "moo-switch__track moo-switch__track--on" : "moo-switch__track";
