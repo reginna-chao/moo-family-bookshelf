@@ -1,6 +1,8 @@
 /** Wire types both apps re-export (envelope + records): a divergent copy is a contract break. Declarations
  *  only — a `string` is what the backend CLAIMS; see docs/architecture.md → 伺服器回傳資料的檢查. */
 
+import type { BookEntry } from "./bookEntry";
+
 /**
  * The project's Boolean Convention (AGENTS.md): every boolean-like field that
  * travels on the wire or into KV is this enum — never `boolean`, never a raw
@@ -49,20 +51,6 @@ export interface FamilyGroup {
   authToken?: string;
   /** Unix millis when authToken expires. */
   expiresAt?: number;
-}
-
-/** One book as it travels in `user:{id}.books` and in the family bookshelf. */
-export interface BookEntry {
-  bookId: string;
-  title: string;
-  author: string;
-  isbn: string;
-  coverUrl: string;
-  readmooUrl: string;
-  category: string;
-  isShared: BoolFlag;
-  /** FALSE = active (default when absent), TRUE = archived. */
-  isArchived?: BoolFlag;
 }
 
 /**
@@ -200,7 +188,8 @@ export interface UnkickResult {
   cleared: BoolFlag;
 }
 
-// Verification and public-shelf records live in their own modules; re-exported so every
+// Book, verification and public-shelf records live in their own modules; re-exported so every
 // `api/types` import path keeps working.
+export * from "./bookEntry";
 export * from "./verifyTypes";
 export * from "./publicShelfTypes";

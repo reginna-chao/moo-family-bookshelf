@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { BoolFlag } from "@/api/client";
+import { ATTR_BOOK_SERIES } from "@/content/fiber-series";
 import {
   installLibraryIdsPublisher,
   installListTotalPublisher,
@@ -1026,6 +1027,96 @@ describe("scrapeLibrary", () => {
       expect(
         document.documentElement.hasAttribute("data-moo-library-ids"),
       ).toBe(false);
+    });
+  });
+
+  // Read right after the same request as the total and the ids (`fiber-series.ts`).
+  describe("series", () => {
+    let cleanupSeries: (() => void) | null = null;
+    const ARCHIVED_ID = "210439468000203";
+    const SERIES = { seriesId: "s1", seriesTitle: "系列一" };
+
+    /** Answers a marked request only, like the real bridge; counts the answers. */
+    function installSeriesPublisher(rows: unknown): { answers: number } {
+      const root = document.documentElement;
+      const log = { answers: 0 };
+      const handler = () => {
+        if (!root.hasAttribute(ATTR_BOOK_SERIES)) return;
+        log.answers++;
+        root.setAttribute(ATTR_BOOK_SERIES, JSON.stringify(rows));
+      };
+      document.addEventListener("moo-request-fiber-data", handler);
+      cleanupSeries = () =>
+        document.removeEventListener("moo-request-fiber-data", handler);
+      return log;
+    }
+
+    /** The series publisher goes first, so it has answered before the bridge signals completion. */
+    function setUpCard(rows: unknown): { answers: number } {
+      const log = installSeriesPublisher(rows);
+      cleanupBridge = installFiberBridgeMock([
+        { bookId: GOOD_ID, title: "好書" },
+      ]);
+      document.body.innerHTML = GOOD_CARD;
+      return log;
+    }
+
+    afterEach(() => {
+      cleanupSeries?.();
+      cleanupSeries = null;
+      document.documentElement.removeAttribute(ATTR_BOOK_SERIES);
+    });
+
+    it("puts the series on the scraped book and returns the whole map, read once", async () => {
+      const log = setUpCard([
+        [
+          "s1",
+          "系列一",
+          [
+            [GOOD_ID, 2],
+            [ARCHIVED_ID, 1],
+          ],
+        ],
+      ]);
+
+      const result = await runScrape();
+
+      expect(result.books).toHaveLength(1);
+      expect(result.books[0]).toMatchObject({ ...SERIES, seriesOrder: 2 });
+      expect(Object.fromEntries(result.series ?? [])).toEqual({
+        [GOOD_ID]: { ...SERIES, seriesOrder: 2 },
+        [ARCHIVED_ID]: { ...SERIES, seriesOrder: 1 },
+      });
+      expect(log.answers).toBe(1);
+      expect(document.documentElement.hasAttribute(ATTR_BOOK_SERIES)).toBe(
+        false,
+      );
+    });
+
+    it("adds no series key to a book outside every series", async () => {
+      setUpCard([["s1", "系列一", [[ARCHIVED_ID, 1]]]]);
+
+      const result = await runScrape();
+
+      expect(result.books.map((b) => b.bookId)).toEqual([GOOD_ID]);
+      expect(result.books[0]).not.toHaveProperty("seriesId");
+      expect(result.series?.has(ARCHIVED_ID)).toBe(true);
+    });
+
+    it.each([
+      { name: "the bridge publishes none", rows: [] },
+      {
+        name: "every published entry is malformed",
+        rows: [["s1", "", [[GOOD_ID, 1]]], null],
+      },
+    ])("has no series key when $name", async ({ rows }) => {
+      setUpCard(rows);
+
+      const result = await runScrape();
+
+      expect(result.books.map((b) => b.bookId)).toEqual([GOOD_ID]);
+      expect(result.books[0]).not.toHaveProperty("seriesId");
+      expect(result).not.toHaveProperty("series");
     });
   });
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
 import { ATTR_LIBRARY_IDS, ATTR_LIST_TOTAL } from "@/content/fiber-data";
+import { ATTR_BOOK_SERIES, readBookSeries } from "@/content/fiber-series";
 
 /**
  * Main-world fiber bridge (`src/content/fiber-bridge.ts`), list-total half
@@ -16,6 +17,11 @@ import { ATTR_LIBRARY_IDS, ATTR_LIST_TOTAL } from "@/content/fiber-data";
  * array, or when reading them throws — a partial union would let the pruning
  * drop a book Readmoo still holds. The attribute names are imported from
  * `fiber-data.ts`, whose own test pins the literals the bridge writes.
+ *
+ * Series half: from the same host and the same ids it answers a request marked
+ * with `data-moo-book-series` (`fiber-series.ts`, whose own test covers the
+ * value format). Here: that a failing series read never costs the total, the ids
+ * or the answering event.
  *
  * The module registers its listener at import time and exposes no teardown, so
  * it is imported ONCE for this file (Vitest isolates each test file's
@@ -379,5 +385,115 @@ describe("fiber-bridge library ids", () => {
       expect(() => request()).not.toThrow();
       expect(root.hasAttribute(ATTR_LIBRARY_IDS)).toBe(false);
     });
+  });
+});
+
+describe("fiber-bridge book series", () => {
+  const OLDEST = "210439468000501";
+  const UNOWNED = "210439468000502";
+  const NEWEST = "210439468000503";
+  const STACK = [
+    { book: { id: OLDEST } },
+    {
+      installmentId: "s1",
+      installment: {
+        attributes: { title: "系列一" },
+        relationships: {
+          books: { data: [{ id: NEWEST }, { id: UNOWNED }, { id: OLDEST }] },
+        },
+      },
+    },
+  ];
+
+  function mountLibrary(lists: Record<string, unknown>): void {
+    mountCard(
+      chain(
+        2,
+        libraryHost(
+          {
+            itemList: [item(OLDEST)],
+            archivedLibraryItems: [item(NEWEST)],
+            ...lists,
+          },
+          [1],
+        ),
+      ),
+    );
+  }
+
+  /** The other hand-offs of the same request still happened. */
+  function expectRestPublished(ids: string | null): void {
+    expect(root.getAttribute(ATTR_LIST_TOTAL)).toBe("1");
+    expect(root.getAttribute(ATTR_LIBRARY_IDS)).toBe(ids);
+    expect(fiberDataEvents).toBe(1);
+  }
+
+  beforeEach(() => root.setAttribute(ATTR_BOOK_SERIES, ""));
+  afterEach(() => root.removeAttribute(ATTR_BOOK_SERIES));
+
+  it("answers a request with the series of every library book, archived ones included", () => {
+    mountLibrary({ installmentStack: STACK });
+
+    request();
+
+    expectRestPublished(`${OLDEST},${NEWEST}`);
+    expect(Object.fromEntries(readBookSeries())).toEqual({
+      [OLDEST]: { seriesId: "s1", seriesTitle: "系列一", seriesOrder: 1 },
+      [NEWEST]: { seriesId: "s1", seriesTitle: "系列一", seriesOrder: 3 },
+    });
+  });
+
+  it("writes nothing for a request that did not ask for series (the lending search)", () => {
+    root.removeAttribute(ATTR_BOOK_SERIES);
+    mountLibrary({ installmentStack: STACK });
+
+    request();
+
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
+    expectRestPublished(`${OLDEST},${NEWEST}`);
+  });
+
+  it.each([
+    { name: "is missing", lists: {} },
+    { name: "is not an array", lists: { installmentStack: { length: 2 } } },
+  ])("removes the attribute when installmentStack $name", ({ lists }) => {
+    mountLibrary(lists);
+
+    request();
+
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
+    expectRestPublished(`${OLDEST},${NEWEST}`);
+  });
+
+  it("removes the attribute when the library ids cannot be read", () => {
+    mountLibrary({ installmentStack: STACK, loanedLibraryItems: null });
+
+    request();
+
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
+    expectRestPublished(null);
+  });
+
+  it("removes the attribute and still answers when no host is found", () => {
+    request();
+
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
+    expect(fiberDataEvents).toBe(1);
+  });
+
+  it("still publishes the total and ids and answers when reading installmentStack throws", () => {
+    const hostile = libraryHost({ itemList: [item(OLDEST)] }, [1]);
+    if (!hostile.memoizedProps) throw new Error("fixture missing props");
+    Object.defineProperty(hostile.memoizedProps, "installmentStack", {
+      get(): never {
+        throw new Error("hostile stack");
+      },
+      enumerable: true,
+    });
+    mountCard(chain(1, hostile));
+
+    expect(() => request()).not.toThrow();
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
+    expectRestPublished(OLDEST);
   });
 });

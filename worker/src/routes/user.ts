@@ -56,6 +56,12 @@ import { jsonError } from "../utils/errors";
 import { UserIdParam } from "../schemas/common";
 import { isRealBookId } from "moo-family-bookshelf-shared/api/bookId";
 import {
+  parseBookSeries,
+  SERIES_ID_MAX_LENGTH,
+  SERIES_ORDER_MAX,
+  SERIES_TITLE_MAX_LENGTH,
+} from "moo-family-bookshelf-shared/api/bookSeries";
+import {
   BOOK_TEXT_FIELD_LIMITS,
   exceedsBookFieldCap,
 } from "moo-family-bookshelf-shared/api/bookFieldLimits";
@@ -362,7 +368,8 @@ export function overLongBookFieldMessage(
  * isArchived are normalized to BoolFlag, and both attacker-controlled URL
  * fields — `coverUrl` (rendered as `<img src>`) and `readmooUrl` (rendered as
  * `<a href>`) — are whitelist-sanitized (blanked when off-whitelist or over
- * `BOOK_URL_MAX_LENGTH`).
+ * `BOOK_URL_MAX_LENGTH`). The optional series fields are kept only as a complete
+ * valid set (`parseBookSeries`); otherwise all three are dropped and the book stays.
  */
 export function parseBooks(
   rawBooks: unknown[],
@@ -401,6 +408,7 @@ export function parseBooks(
       readmooUrl: sanitizeReadmooUrl(e.readmooUrl),
       category: asString(e.category),
       isShared: toBoolFlag(e.isShared),
+      ...(parseBookSeries(e) ?? {}),
     };
     if (e.isArchived !== undefined) {
       book.isArchived = toBoolFlag(e.isArchived);
@@ -433,11 +441,11 @@ export function dropNewMalformedBookIds(
  *
  * Relationship to the body guard: this PUT carries the 2MB request-body limit
  * (`PUT_BOOKS_MAX_BODY_SIZE` in `utils/bodyLimit.ts`), which fits roughly
- * 4000–5000 realistic books (~400–500 bytes of JSON each) — the size guard is
- * what bounds a realistic upload. Minimal entries are far smaller: 10001
- * `{ bookId, isShared }` entries serialize to ~320KB, under 2MB, so this
- * count-cap's 400 INVALID_PAYLOAD branch IS reachable over HTTP and is what
- * bounds the entry count of a minimal-entry payload.
+ * 3500–4200 realistic books (~500–600 bytes of JSON each, series fields
+ * included) — the size guard is what bounds a realistic upload. Minimal
+ * entries are far smaller: 10001 `{ bookId, isShared }` entries serialize to
+ * ~320KB, under 2MB, so this count-cap's 400 INVALID_PAYLOAD branch IS
+ * reachable over HTTP and is what bounds the entry count of a minimal-entry payload.
  */
 export const MAX_PUT_BOOKS = 10000;
 
@@ -519,7 +527,11 @@ const putUserBooksRoute = createRoute({
     "stored in that field for the same bookId (data saved before the caps " +
     "existed keeps syncing). A `coverUrl` or `readmooUrl` longer than " +
     `${BOOK_URL_MAX_LENGTH} characters is stored as "" (blanked), like an ` +
-    "off-whitelist URL.",
+    "off-whitelist URL. The optional `seriesId` (1–" +
+    `${SERIES_ID_MAX_LENGTH} characters), \`seriesTitle\` (1–` +
+    `${SERIES_TITLE_MAX_LENGTH} characters) and \`seriesOrder\` (integer 1–` +
+    `${SERIES_ORDER_MAX}) are stored only when all three are valid; otherwise ` +
+    "all three are dropped and the book is still saved.",
   request: {
     params: UserIdParam,
   },

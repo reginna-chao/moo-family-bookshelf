@@ -10,6 +10,7 @@ import {
   decideSaveStrategy,
   type PatchChange,
 } from "moo-family-bookshelf-shared/personal/saveStrategy";
+import { dropSeriesIfTooLarge } from "moo-family-bookshelf-shared/personal/seriesBodyFit";
 
 /** Backend rejects PATCH `changes` arrays longer than this; fall back to PUT. */
 const MAX_PATCH_CHANGES = 1000;
@@ -65,16 +66,19 @@ async function putShelf(
     dirtyBookIds: p.dirtyBookIds,
     raw: p.raw,
     put: ({ raw, books, expectedLastUpdated }) =>
-      p.apiClient.updatePersonalBooks(p.userId, {
-        ...raw,
-        schemaVersion: PERSONAL_BOOKS_SCHEMA_VERSION,
-        userId: p.userId,
-        displayName: p.displayName,
-        books,
-        lastUpdated: new Date().toISOString(),
-        // Undefined is dropped by JSON.stringify, so no precondition is sent.
-        expectedLastUpdated,
-      }),
+      p.apiClient.updatePersonalBooks(
+        p.userId,
+        dropSeriesIfTooLarge({
+          ...raw,
+          schemaVersion: PERSONAL_BOOKS_SCHEMA_VERSION,
+          userId: p.userId,
+          displayName: p.displayName,
+          books,
+          lastUpdated: new Date().toISOString(),
+          // Undefined is dropped by JSON.stringify, so no precondition is sent.
+          expectedLastUpdated,
+        }),
+      ),
     get: () => p.apiClient.getPersonalBooks(p.userId),
     parse: parsePersonalBooksRead,
   });

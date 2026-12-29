@@ -8,6 +8,8 @@ export interface SearchBarProps {
   totalCount: number;
   filteredCount: number;
   isFiltering: boolean;
+  /** What the count counts, e.g. "個系列"; books when omitted. */
+  unit?: string;
 }
 
 export function SearchBar({
@@ -16,6 +18,7 @@ export function SearchBar({
   totalCount,
   filteredCount,
   isFiltering,
+  unit = "本",
 }: SearchBarProps) {
   const isMobile = useIsMobile();
   // Mobile uses a 32px-tall touch target (user-specified, below the 44px guideline).
@@ -39,7 +42,7 @@ export function SearchBar({
       </div>
       {isFiltering && (
         <p className="moo-search__count" data-testid="search-count">
-          顯示 {filteredCount} / {totalCount} 本
+          顯示 {filteredCount} / {totalCount} {unit}
         </p>
       )}
     </div>

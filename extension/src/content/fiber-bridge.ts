@@ -2,6 +2,7 @@
  *  cannot, stamping them onto the shared DOM. See docs/architecture.md → Content Script 的擷取與注入. */
 
 import { READMOO_SELECTORS } from "moo-family-bookshelf-shared/config/readmoo";
+import { publishBookSeries } from "./fiber-series";
 
 const ATTR_BOOK_ID = "data-moo-book-id";
 const ATTR_COVER = "data-moo-cover-url";
@@ -140,20 +141,16 @@ function libraryIdsOf(host: HostProps): string[] | null {
 }
 
 /** Write the account's book ids onto `<html>` ("" = known empty), or remove them when unreadable. */
-function publishLibraryIds(host: HostProps | null): void {
+function publishLibraryIds(ids: readonly string[] | null): void {
   const root = document.documentElement;
-  try {
-    const ids = host ? libraryIdsOf(host) : null;
-    if (ids === null) root.removeAttribute(ATTR_LIBRARY_IDS);
-    else root.setAttribute(ATTR_LIBRARY_IDS, ids.join(","));
-  } catch {
-    root.removeAttribute(ATTR_LIBRARY_IDS);
-  }
+  if (ids === null) root.removeAttribute(ATTR_LIBRARY_IDS);
+  else root.setAttribute(ATTR_LIBRARY_IDS, ids.join(","));
 }
 
-/** Publish both host-derived attributes from ONE host lookup; never throws. */
+/** Publish every host-derived attribute from ONE host lookup; never throws. */
 function publishHostData(): void {
   let host: HostProps | null = null;
+  let ids: string[] | null = null;
   try {
     host = readLibraryHostProps();
   } catch {
@@ -164,7 +161,13 @@ function publishHostData(): void {
   } catch {
     document.documentElement.removeAttribute(ATTR_LIST_TOTAL);
   }
-  publishLibraryIds(host);
+  try {
+    ids = host ? libraryIdsOf(host) : null;
+  } catch {
+    ids = null;
+  }
+  publishLibraryIds(ids);
+  publishBookSeries(host, ids);
 }
 
 // Listen for requests from the content script. Never throw into the page.

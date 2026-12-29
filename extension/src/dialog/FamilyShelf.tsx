@@ -1,18 +1,16 @@
 import { useState, useCallback, useMemo } from "react";
 import { type MemberFilterValue } from "./MemberDropdown";
-import { useSearch } from "./useSearch";
-import { useLoadMore } from "./useLoadMore";
+import { useFamilyShelfListing } from "./useFamilyShelfListing";
 import { useFamilyData } from "./FamilyDataContext";
 import { filterByCategory } from "./CategoryDropdown";
 import { LoadingState } from "./LoadingState";
 import { useFamilyShelfViewMode } from "./useFamilyShelfViewMode";
 import { useBookSort } from "./useBookSort";
 import { buildMemberCanLendMap } from "moo-family-bookshelf-shared/borrow/memberCanLend";
-import { sortBooks } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import { useFamilyShelfBooks } from "./useFamilyShelfBooks";
 import { useBorrowAction } from "./useBorrowAction";
 import { BorrowFailedNotice } from "./BorrowFailedNotice";
-import { FamilyShelfBookList } from "./FamilyShelfBookList";
+import { FamilyShelfContent } from "./FamilyShelfContent";
 import {
   FamilyShelfError,
   FamilyShelfEmpty,
@@ -72,40 +70,27 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
     borrowMarks,
   });
 
-  const categoryFilteredBooks = filterByCategory(
-    memberFilteredBooks,
-    categoryFilter,
+  const categoryFilteredBooks = useMemo(
+    () => filterByCategory(memberFilteredBooks, categoryFilter),
+    [memberFilteredBooks, categoryFilter],
   );
 
-  const { searchTerm, setSearchTerm, resetSearch, filteredItems, isFiltering } =
-    useSearch(categoryFilteredBooks);
-
-  const sortedBooks = useMemo(
-    () => sortBooks(filteredItems, sort),
-    [filteredItems, sort],
-  );
-
-  const narrowingActive = searchTerm !== "" || categoryFilter !== "";
-  const {
-    visibleItems: visibleBooks,
-    hasMore,
-    loadMore,
-    reset: resetLoadMore,
-  } = useLoadMore({
-    items: sortedBooks,
-    narrowingActive,
+  const listing = useFamilyShelfListing({
+    books: categoryFilteredBooks,
+    narrowed: categoryFilter !== "",
+    sort,
     pageSize,
   });
+  const { reset: resetListing } = listing;
 
   const handleMemberFilterChange = useCallback(
     (value: MemberFilterValue) => {
       setFilterMember(value);
       setCategoryFilter("");
       setCategoryOpen(false);
-      resetSearch();
-      resetLoadMore();
+      resetListing();
     },
-    [resetSearch, resetLoadMore],
+    [resetListing],
   );
 
   const memberCanLendMap = useMemo(
@@ -145,61 +130,67 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
     return <FamilyShelfEmpty />;
   }
 
+  const bySeries = listing.grouping === "series";
+  const toolbar = (
+    <FamilyShelfToolbar
+      grouping={listing.grouping}
+      onGroupingChange={listing.setGrouping}
+      members={members}
+      userId={userId}
+      filterMember={filterMember}
+      onMemberFilterChange={handleMemberFilterChange}
+      favoriteCount={favoriteCount}
+      borrowedCount={borrowedCount}
+      hiddenCount={hiddenCount}
+      hiddenRefs={hiddenRefs}
+      sort={sort}
+      onSortChange={setSort}
+      searchTerm={listing.searchTerm}
+      onSearchChange={listing.setSearchTerm}
+      searchTotalCount={
+        bySeries ? listing.totalSeriesCount : categoryFilteredBooks.length
+      }
+      searchFilteredCount={
+        bySeries ? listing.seriesCount : listing.visibleBooks.length
+      }
+      isFiltering={listing.isFiltering}
+      categoryBooks={memberFilteredBooks}
+      categoryFilter={categoryFilter}
+      onCategoryChange={setCategoryFilter}
+      categoryOpen={categoryOpen}
+      onCategoryToggle={() => setCategoryOpen((prev) => !prev)}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+    />
+  );
+  const notices = (
+    <>
+      {prefsSyncFailed && <PrefsSyncFailedNotice />}
+      <BorrowFailedNotice text={borrowFailureText} attempt={borrowFailureKey} />
+    </>
+  );
+
   return (
     <div>
-      <FamilyShelfToolbar
+      <FamilyShelfContent
+        listing={listing}
         members={members}
-        userId={userId}
-        filterMember={filterMember}
-        onMemberFilterChange={handleMemberFilterChange}
-        favoriteCount={favoriteCount}
-        borrowedCount={borrowedCount}
-        hiddenCount={hiddenCount}
-        hiddenRefs={hiddenRefs}
-        sort={sort}
-        onSortChange={setSort}
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchTotalCount={categoryFilteredBooks.length}
-        searchFilteredCount={visibleBooks.length}
-        isFiltering={isFiltering}
-        categoryBooks={memberFilteredBooks}
-        categoryFilter={categoryFilter}
-        onCategoryChange={setCategoryFilter}
-        categoryOpen={categoryOpen}
-        onCategoryToggle={() => setCategoryOpen((prev) => !prev)}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
+        toolbar={toolbar}
+        notices={notices}
+        bookListProps={{
+          userId,
+          viewerCanLend,
+          memberCanLendMap,
+          pendingBookIds,
+          onBorrow: (book) => void borrow(book),
+          onToggleHidden: toggleHidden,
+          isHidden,
+          isFavorite,
+          onToggleFavorite: toggleFavorite,
+        }}
       />
-
-      {prefsSyncFailed && <PrefsSyncFailedNotice />}
-
-      <BorrowFailedNotice text={borrowFailureText} attempt={borrowFailureKey} />
-
-      <FamilyShelfBookList
-        books={visibleBooks}
-        isFiltering={isFiltering}
-        viewMode={viewMode}
-        userId={userId}
-        viewerCanLend={viewerCanLend}
-        memberCanLendMap={memberCanLendMap}
-        pendingBookIds={pendingBookIds}
-        onBorrow={(book) => void borrow(book)}
-        onToggleHidden={toggleHidden}
-        isHidden={isHidden}
-        isFavorite={isFavorite}
-        onToggleFavorite={toggleFavorite}
-      />
-
-      {hasMore && (
-        <button
-          onClick={loadMore}
-          className="moo-button moo-button--outline moo-load-more"
-        >
-          載入更多（已顯示 {visibleBooks.length} / 共 {filteredItems.length}{" "}
-          本）
-        </button>
-      )}
     </div>
   );
 }

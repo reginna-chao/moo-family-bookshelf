@@ -1,10 +1,10 @@
 import { useState, useMemo, useCallback } from "react";
-import { useSearch } from "@/hooks/useSearch";
-import { useLoadMore } from "@/hooks/useLoadMore";
+import { useFamilyShelfListing } from "@/hooks/useFamilyShelfListing";
 import { useFamilyData } from "@/hooks/useFamilyData";
 import { filterByCategory } from "@/components/CategoryFilter";
 import { useFamilyShelfViewMode } from "@/hooks/useFamilyShelfViewMode";
-import { FamilyBookList } from "@/components/FamilyBookList";
+import { BorrowFailedNotice } from "@/components/BorrowFailedNotice";
+import { FamilyShelfContent } from "@/components/FamilyShelfContent";
 import { FamilyShelfToolbar } from "@/components/FamilyShelfToolbar";
 import {
   FamilyShelfLoading,
@@ -14,7 +14,6 @@ import {
 } from "@/components/FamilyShelfStatus";
 import { useBookSort } from "@/hooks/useBookSort";
 import { buildMemberCanLendMap } from "moo-family-bookshelf-shared/borrow/memberCanLend";
-import { sortBooks } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import {
   useFamilyShelfBooks,
   type MemberFilterValue,
@@ -97,34 +96,21 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
     [memberFilteredBooks, categoryFilter],
   );
 
-  const { searchTerm, setSearchTerm, resetSearch, filteredItems, isFiltering } =
-    useSearch(categoryFilteredBooks);
-
-  const sortedBooks = useMemo(
-    () => sortBooks(filteredItems, sort),
-    [filteredItems, sort],
-  );
-
-  const narrowingActive = searchTerm !== "" || categoryFilter !== "";
-  const {
-    visibleItems: visibleBooks,
-    hasMore,
-    loadMore,
-    reset: resetLoadMore,
-  } = useLoadMore({
-    items: sortedBooks,
-    narrowingActive,
+  const listing = useFamilyShelfListing({
+    books: categoryFilteredBooks,
+    narrowed: categoryFilter !== "",
+    sort,
     pageSize,
   });
+  const { reset: resetListing } = listing;
 
   const handleMemberFilterChange = useCallback(
     (value: MemberFilterValue) => {
       setFilterMember(value);
       setCategoryFilter("");
-      resetSearch();
-      resetLoadMore();
+      resetListing();
     },
-    [resetSearch, resetLoadMore],
+    [resetListing],
   );
 
   if (state === "loading") {
@@ -144,73 +130,57 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
     return <FamilyShelfEmpty />;
   }
 
+  const toolbar = (
+    <FamilyShelfToolbar
+      grouping={listing.grouping}
+      onGroupingChange={listing.setGrouping}
+      searchTerm={listing.searchTerm}
+      onSearchChange={listing.setSearchTerm}
+      categoryBooks={memberFilteredBooks}
+      categoryFilter={categoryFilter}
+      onCategoryChange={setCategoryFilter}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+      filterMember={filterMember}
+      onMemberFilterChange={handleMemberFilterChange}
+      members={members}
+      userId={userId}
+      sort={sort}
+      onSortChange={setSort}
+      favoriteCount={favoriteCount}
+      borrowedCount={borrowedCount}
+      hiddenCount={hiddenCount}
+      hiddenRefs={hiddenRefs}
+    />
+  );
+  const notices = (
+    <>
+      {prefsSyncFailed && <PrefsSyncFailedNotice />}
+      <BorrowFailedNotice text={borrowFailureText} attempt={borrowFailureKey} />
+    </>
+  );
+
   return (
     <div className="p-4">
-      <FamilyShelfToolbar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        categoryBooks={memberFilteredBooks}
-        categoryFilter={categoryFilter}
-        onCategoryChange={setCategoryFilter}
+      <FamilyShelfContent
+        listing={listing}
+        members={members}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-        filterMember={filterMember}
-        onMemberFilterChange={handleMemberFilterChange}
-        members={members}
-        userId={userId}
-        sort={sort}
-        onSortChange={setSort}
-        favoriteCount={favoriteCount}
-        borrowedCount={borrowedCount}
-        hiddenCount={hiddenCount}
-        hiddenRefs={hiddenRefs}
-      />
-
-      {prefsSyncFailed && <PrefsSyncFailedNotice />}
-
-      {/* The request was never created, so the borrow page will never explain
-          this failure — role="alert", not "status". Clears on the next
-          successful borrow. Sticky against the <main> scrollport in App.tsx so
-          it stays on screen when the failure happens deep in a long shelf.
-          z-[1] = above the book rows' `relative` cover wrappers (z-index auto,
-          later in tree order); must stay below FloatingActionBar (z-30) and
-          every dropdown / modal / portalled overflow menu (z-50).
-          key = the attempt counter: failing the same way twice writes the same
-          text, and a reused node means role="alert" stays silent and nothing on
-          screen moves. A new key re-mounts the live region so it speaks. */}
-      {borrowFailureText !== "" && (
-        <div
-          key={borrowFailureKey}
-          role="alert"
-          className="moo-borrow-failed-flash sticky top-0 z-[1] mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs leading-snug text-red-700"
-        >
-          {borrowFailureText}
-        </div>
-      )}
-
-      {isFiltering && (
-        <p className="text-gray-400 text-xs mb-2">
-          找到 {visibleBooks.length} 本
-        </p>
-      )}
-
-      <FamilyBookList
-        books={visibleBooks}
-        viewMode={viewMode}
-        userId={userId}
-        viewerCanLend={viewerCanLend}
-        isFiltering={isFiltering}
-        hasMore={hasMore}
-        totalFilteredCount={filteredItems.length}
-        memberCanLendMap={memberCanLendMap}
-        pendingBookIds={pendingBookIds}
-        canBorrow={!!apiClient && !!familyId}
-        onBorrow={(book) => void borrow(book)}
-        onToggleHidden={toggleHidden}
-        isHidden={isHidden}
-        isFavorite={isFavorite}
-        onToggleFavorite={toggleFavorite}
-        onLoadMore={loadMore}
+        toolbar={toolbar}
+        notices={notices}
+        bookListProps={{
+          userId,
+          viewerCanLend,
+          memberCanLendMap,
+          pendingBookIds,
+          canBorrow: !!apiClient && !!familyId,
+          onBorrow: (book) => void borrow(book),
+          onToggleHidden: toggleHidden,
+          isHidden,
+          isFavorite,
+          onToggleFavorite: toggleFavorite,
+        }}
       />
     </div>
   );

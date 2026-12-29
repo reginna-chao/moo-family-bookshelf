@@ -752,6 +752,36 @@ describe("nested collections", () => {
 
 // What `sanitize({})` materializes: text `""`, required lists `[]`, optionals
 // absent. See the header → "Empty-entity materialization".
+describe("series fields of a book", () => {
+  const SERIES = { seriesId: "s1", seriesTitle: "系列一", seriesOrder: 3 };
+
+  it("keeps a complete, valid series, trimmed", () => {
+    const book = { ...VALID_BOOK, ...SERIES, seriesTitle: " 系列一 " };
+    expect(sanitizeBookText(book)).toEqual({ ...VALID_BOOK, ...SERIES });
+  });
+
+  // A non-string name would reach the render as a React child, or a string method in the search.
+  it.each([
+    { name: "an object title", bad: { seriesTitle: { toString: 1 } } },
+    { name: "an array title", bad: { seriesTitle: ["系列一"] } },
+    { name: "a null title", bad: { seriesTitle: null } },
+    { name: "a blank title", bad: { seriesTitle: " " } },
+    { name: "a numeric id", bad: { seriesId: 1 } },
+    { name: "a string order", bad: { seriesOrder: "3" } },
+    { name: "a missing order", bad: { seriesOrder: undefined } },
+  ])("removes all three fields for $name and keeps the book", ({ bad }) => {
+    const hostile = { ...VALID_BOOK, ...SERIES, ...bad } as BookEntry;
+
+    const out = sanitizeFamilyBookshelfText({
+      ...VALID_BOOKSHELF,
+      members: [{ ...VALID_BOOKSHELF_MEMBER, books: [hostile] }],
+    }).members[0].books[0];
+
+    expect(out).toEqual(VALID_BOOK);
+    for (const key of Object.keys(SERIES)) expect(out).not.toHaveProperty(key);
+  });
+});
+
 describe("empty-entity materialization", () => {
   it("materializes a family group with empty text fields and no members", () => {
     const out = sanitizeRecord(

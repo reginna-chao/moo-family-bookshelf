@@ -18,6 +18,8 @@ export interface BookWithMember extends BookEntry {
   isUpdated: BoolFlag;
   /** The viewer's borrow mark on this copy; absent = never borrowed. */
   borrowMark?: BorrowMark;
+  /** The series name, so a search finds volumes whose title lacks it. */
+  searchAlias?: string;
 }
 
 /** Sentinel filter value for the cross-everyone hidden-books view. */
@@ -44,6 +46,7 @@ function toBookWithMember(
     ownerId: member.userId,
     isUpdated: updatedBookIds.has(b.bookId) ? BoolFlag.TRUE : BoolFlag.FALSE,
     borrowMark: markForBook(borrowMarks, member.userId, b.bookId, userId),
+    ...(b.seriesTitle !== undefined && { searchAlias: b.seriesTitle }),
   }));
 }
 

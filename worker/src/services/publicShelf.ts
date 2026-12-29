@@ -11,6 +11,7 @@ import {
   type UserBooksRecord,
 } from "../kv/schema";
 import { sanitizeCoverUrl, sanitizeReadmooUrl } from "../utils/validation";
+import { withoutSeries } from "moo-family-bookshelf-shared/api/bookSeries";
 
 /**
  * Where a resolved shelf list came from:
@@ -87,8 +88,8 @@ function remainingTtlSeconds(expiresAt: number | null): number | undefined {
   return remaining >= KV_MIN_TTL_SECONDS ? remaining : 0;
 }
 
-/** The single chokepoint for every `public:{shareToken}` snapshot: re-sanitizes `coverUrl` AND `readmooUrl`.
- *  Do not bypass — .claude/rules/backend.md → KV Key Patterns (public shelves). */
+/** The single chokepoint for every `public:{shareToken}` snapshot: re-sanitizes `coverUrl` AND `readmooUrl`,
+ *  drops the series fields. Do not bypass — .claude/rules/backend.md → KV Key Patterns (public shelves). */
 function buildSnapshot(
   userId: string,
   shelf: PublicShelf,
@@ -99,7 +100,7 @@ function buildSnapshot(
     shelfId: shelf.shelfId,
     title: shelf.title,
     books: sharedBooks(books).map((b) => ({
-      ...b,
+      ...withoutSeries(b),
       coverUrl: sanitizeCoverUrl(b.coverUrl),
       readmooUrl: sanitizeReadmooUrl(b.readmooUrl),
     })),

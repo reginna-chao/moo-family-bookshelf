@@ -2,6 +2,8 @@ import { CategoryFilter } from "@/components/CategoryFilter";
 import { ViewModeToggle } from "@/components/ViewModeToggle";
 import { BookSortDropdown } from "@/components/BookSortDropdown";
 import { MemberDropdown } from "@/components/MemberDropdown";
+import { ShelfGroupingToggle } from "@/components/ShelfGroupingToggle";
+import type { ShelfGrouping } from "moo-family-bookshelf-shared/familyShelf/series";
 import type { BookSortMode } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import type { MemberBooks } from "@/hooks/useFamilyData";
 import {
@@ -12,6 +14,8 @@ import {
 type ViewMode = "grid" | "row";
 
 export interface FamilyShelfToolbarProps {
+  grouping: ShelfGrouping;
+  onGroupingChange: (grouping: ShelfGrouping) => void;
   searchTerm: string;
   onSearchChange: (value: string) => void;
   categoryBooks: BookWithMember[];
@@ -33,6 +37,8 @@ export interface FamilyShelfToolbarProps {
 
 /** Family-shelf header + filter controls (PWA). */
 export function FamilyShelfToolbar({
+  grouping,
+  onGroupingChange,
   searchTerm,
   onSearchChange,
   categoryBooks,
@@ -53,7 +59,10 @@ export function FamilyShelfToolbar({
 }: FamilyShelfToolbarProps) {
   return (
     <>
-      <h2 className="text-xl font-bold text-gray-900 mb-3">家庭開放書櫃</h2>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h2 className="text-xl font-bold text-gray-900">家庭開放書櫃</h2>
+        <ShelfGroupingToggle grouping={grouping} onChange={onGroupingChange} />
+      </div>
 
       <div className="flex gap-2 mb-3">
         <input
@@ -69,7 +78,10 @@ export function FamilyShelfToolbar({
           value={categoryFilter}
           onChange={onCategoryChange}
         />
-        <ViewModeToggle mode={viewMode} onChange={onViewModeChange} />
+        {/* Series only come as cards, so there is no layout to switch. */}
+        {grouping !== "series" && (
+          <ViewModeToggle mode={viewMode} onChange={onViewModeChange} />
+        )}
       </div>
 
       <div className="flex gap-2 mb-4">

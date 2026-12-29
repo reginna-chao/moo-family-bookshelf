@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   ATTR_LIBRARY_IDS,
   ATTR_LIST_TOTAL,
+  requestFiberData,
   requestLibraryFiberData,
   requestLibraryListTotal,
 } from "@/content/fiber-data";
+import { ATTR_BOOK_SERIES } from "@/content/fiber-series";
 
 /**
  * `requestLibraryListTotal` (#236 F1): reads the list total the main-world
@@ -17,7 +19,9 @@ import {
  * Both attributes are cleared before the request, so a bridge that never
  * answers yields null for each. An absent ids attribute is null (unknown, no
  * pruning); `""` is a known-empty library (an empty set); only real 12+ digit
- * ids survive, since the set is matched against real saved ids.
+ * ids survive, since the set is matched against real saved ids. It is also the
+ * only request that asks for the books' series, by putting an empty
+ * `data-moo-book-series` on `<html>`; the lending search polls through the others.
  */
 
 const root = document.documentElement;
@@ -39,6 +43,7 @@ beforeEach(() => {
   root.setAttribute("data-moo-fiber-bridge", "1");
   root.removeAttribute(ATTR_LIST_TOTAL);
   root.removeAttribute(ATTR_LIBRARY_IDS);
+  root.removeAttribute(ATTR_BOOK_SERIES);
 });
 
 afterEach(() => {
@@ -48,6 +53,7 @@ afterEach(() => {
   root.removeAttribute("data-moo-fiber-bridge");
   root.removeAttribute(ATTR_LIST_TOTAL);
   root.removeAttribute(ATTR_LIBRARY_IDS);
+  root.removeAttribute(ATTR_BOOK_SERIES);
 });
 
 describe("ATTR_LIST_TOTAL", () => {
@@ -189,5 +195,30 @@ describe("requestLibraryListTotal", () => {
     await vi.advanceTimersByTimeAsync(2500);
 
     await expect(promise).resolves.toBeNull();
+  });
+});
+
+describe("the book-series request marker", () => {
+  /** What the bridge sees on `<html>` when each kind of request arrives. */
+  async function markerSeenBy(run: () => Promise<unknown>) {
+    let seen: string | null = "unset";
+    installResponder(() => {
+      seen = root.getAttribute(ATTR_BOOK_SERIES);
+    });
+    await run();
+    return seen;
+  }
+
+  it("is the empty attribute on a library request, replacing a stale answer", async () => {
+    root.setAttribute(ATTR_BOOK_SERIES, '[["old","舊",[]]]');
+    expect(await markerSeenBy(requestLibraryFiberData)).toBe("");
+  });
+
+  it.each([
+    { name: "requestFiberData", run: requestFiberData },
+    { name: "requestLibraryListTotal", run: requestLibraryListTotal },
+  ])("is not set by $name", async ({ run }) => {
+    expect(await markerSeenBy(run)).toBeNull();
+    expect(root.hasAttribute(ATTR_BOOK_SERIES)).toBe(false);
   });
 });

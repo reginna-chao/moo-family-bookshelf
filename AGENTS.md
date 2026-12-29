@@ -25,15 +25,15 @@ moo-family-bookshelf/
 ├── shared/                      # Cross-app TypeScript library (no build step)
 │   ├── src/
 │   │   ├── account/            # Email shape rule shared by the Extension scraper / cookie parser and the PWA login form
-│   │   ├── api/                # Wire types (BoolFlag / envelope / family / personal-books / public-shelf / verify records) + endpoint URL validation + sync-code @host classification + backend data-field runtime coercion + member / bookshelf / personal-books / verify-method payload validation + issued-credential check (auth token / expiry) + the shared envelope reader + hex-id assertion + the already-deleted account error code + account-settings values and guards (auto-sync interval / floating-icon size) + the account-settings record, its response validation, the shared `accountSettings` requests and their copy + the `/api/version` fetch
+│   │   ├── api/                # Wire types (BoolFlag / envelope / family / personal-books / public-shelf / verify records) + endpoint URL validation + sync-code @host classification + backend data-field runtime coercion + member / bookshelf / personal-books / verify-method payload validation + issued-credential check (auth token / expiry) + the shared envelope reader + hex-id assertion + the already-deleted account error code + account-settings values and guards (auto-sync interval / floating-icon size) + the account-settings record, its response validation, the shared `accountSettings` requests and their copy + the `/api/version` fetch + the book's series fields (all three or none) and the PUT-books size cap
 │   │   ├── borrow/             # Borrow wire types + borrow-list payload validation + borrow-request failure copy (error code → 繁中 string) + borrow-history cap and its UI hints + the borrowed-books request with its response validation + the 借閱中 / 借閱過 mark rules and labels + the member can-lend map
 │   │   ├── config/             # Readmoo host/selector config, report links
 │   │   ├── crypto/             # deriveUserId / sha256Hex + sync code encode/decode
-│   │   ├── familyShelf/        # Family-shelf sort, update tracking, pref refs + pref-sync controller
+│   │   ├── familyShelf/        # Family-shelf sort, series grouping + series-card covers, update tracking, pref refs + pref-sync controller
 │   │   ├── hostNote/           # SyncCodeHostNote copy (join / verify / onboarding lead-ins)
 │   │   ├── icons/              # Inline brand SVG paths
 │   │   ├── invite/             # Invite message templates
-│   │   ├── personal/           # Personal-shelf save strategy (PUT vs PATCH) + full-PUT conflict rebase + save-error copy
+│   │   ├── personal/           # Personal-shelf save strategy (PUT vs PATCH) + full-PUT conflict rebase + series fields dropped from an over-cap PUT + save-error copy
 │   │   ├── publicShelf/        # Public-shelf local-vs-server divergence rule
 │   │   ├── recovery/           # Forgot-secret hint copy (question / link label / self-hosted fallback)
 │   │   ├── safeUrl/            # Readmoo cover / book URL render-time filters (return `String(url)`)
@@ -244,6 +244,7 @@ Two-layer data architecture:
 
 1. **Personal sharing settings** (`user:{user_id}`) — per-user, persists across family changes.
    - Contains: book list with per-book `is_shared` flag, display name, last updated timestamp, and the server-owned `removedUnsharedBookIds` (ids of books removed while not shared — recomputed only by `PUT /api/user/:id/books`, ignored when a client sends it, capped at 1000 ids of at most 32 characters).
+   - A book may also carry `seriesId` / `seriesTitle` / `seriesOrder`, read from Readmoo by the Extension sync for the family shelf's series view: all three or none (`parseBookSeries`), left out of the whole list when they would push a full PUT over 2 MB, and never copied into a public-shelf snapshot.
    - All books default to `is_shared: false`. New purchases also default to false, unless the user turned on 新書預設開放 (`newBookDefaultShared: BoolFlag.TRUE`, stored in its own key `newbookdefault:{user_id}` — written only by `PUT /api/user/:id/new-book-default`, merged into the `GET /api/user/:id/books` response, never touched by any books write path): the Extension sync then marks books new to the server as shared.
    - Four device-style settings follow the account instead of the browser (#460): `syncArchived`, `autoSyncInterval`, `storePageChipEnabled`, `floatingIconSize`, stored together in their own key `settings:{user_id}` (every field optional; no TTL) — read by `GET /api/user/:id/settings`, written only by `PATCH /api/user/:id/settings` (`settings` overwrites, `ifAbsent` fills only fields the server has no value for), deleted with the account. The client keeps a local copy and follows the server.
    - The ids of the books the account has borrowed live in `borrowedbooks:{user_id}` (`{ bookIds: string[] }`, oldest first, at most 2000, no TTL) — read by `GET /api/user/:id/borrowed-books`, written only by the server in the background (`rememberLoans`, `worker/src/services/borrowedBooks.ts`) from LENT / RETURNED borrow records, kept across families, deleted with the account.

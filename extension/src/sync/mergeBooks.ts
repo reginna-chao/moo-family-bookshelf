@@ -1,10 +1,12 @@
+import { parseBookSeries } from "moo-family-bookshelf-shared/api/bookSeries";
 import { BookEntry, BoolFlag } from "../api/client";
 import { ScrapedBook } from "../content/scraper";
 import { dropResolvedLegacyBooks } from "./legacyBooks";
 
 /**
  * Merge scraped books with saved book entries.
- * - Books in both: use scraped metadata, keep saved isShared setting
+ * - Books in both: use scraped metadata, keep saved isShared setting; the
+ *   series is the scraped one, else the saved one, never a mix of the two
  * - Scraped-only: default isShared = 0
  * - Saved-only: keep as-is (user may be on a different page), EXCEPT
  *   legacy entries resolved to a real one, which are dropped by
@@ -36,6 +38,7 @@ export function mergeBooks(
       category: book.category || existing?.category || "",
       isShared: existing?.isShared ?? BoolFlag.FALSE,
       isArchived: book.isArchived ?? existing?.isArchived ?? BoolFlag.FALSE,
+      ...(parseBookSeries(book) ?? parseBookSeries(existing) ?? {}),
     });
   }
 

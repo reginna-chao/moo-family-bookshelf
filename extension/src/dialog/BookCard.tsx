@@ -22,6 +22,8 @@ export interface BookWithMember extends BookEntry {
   isUpdated: BoolFlag;
   /** The viewer's borrow mark on this copy; absent = never borrowed. */
   borrowMark?: BorrowMark;
+  /** The series name, so a search finds volumes whose title lacks it. */
+  searchAlias?: string;
 }
 
 export interface BookCardProps {

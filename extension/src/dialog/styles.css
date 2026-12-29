@@ -909,11 +909,18 @@
 
 /* ── FamilyShelfToolbar ───────────────────────────────────────────────── */
 
+.moo-toolbar__heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 12px;
+}
+
 .moo-toolbar__heading {
   font-size: 16px;
   font-weight: 600;
-  margin-bottom: 12px;
-  margin-top: 6px;
+  margin: 0;
 }
 
 .moo-toolbar__row {
@@ -934,6 +941,170 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
   gap: 12px;
+}
+
+/* ── FamilySeriesList / SeriesCard ────────────────────────────────────── */
+
+/* Focused only by script, when the closed series' card is gone: no ring around the whole list. */
+.moo-series-list {
+  outline: none;
+}
+
+/* A whole-card button in the .moo-book-card look. */
+.moo-series-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: 1px solid var(--moo-surface-alt);
+  border-radius: var(--moo-global-border-radius);
+  background: var(--moo-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: box-shadow;
+  transition-duration: var(--moo-transition-duration);
+  transition-timing-function: var(--moo-transition-timing-function);
+}
+
+@media (hover: hover) {
+  .moo-series-card:hover {
+    box-shadow: var(--moo-hover-box-shadow);
+  }
+}
+
+.moo-series-card:focus-visible {
+  outline: none;
+  box-shadow: var(--moo-input-focus-boxshadow);
+}
+
+/* `isolate` keeps the layers' z-index below the sticky borrow-failure notice. */
+.moo-series-card__covers {
+  --moo-series-layer-size: 100%;
+  --moo-series-layer-step: 0%;
+  position: relative;
+  isolation: isolate;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+}
+
+.moo-series-card__covers--2 {
+  --moo-series-layer-size: 88%;
+  --moo-series-layer-step: 12%;
+}
+
+.moo-series-card__covers--3 {
+  --moo-series-layer-size: 80%;
+  --moo-series-layer-step: 10%;
+}
+
+/* The first layer is the front cover; each later one peeks out above and to the right. */
+.moo-series-card__layer {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: var(--moo-series-layer-size);
+  height: var(--moo-series-layer-size);
+  overflow: hidden;
+  border: 1px solid var(--moo-surface);
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.moo-series-card__layer:nth-child(2) {
+  bottom: var(--moo-series-layer-step);
+  left: var(--moo-series-layer-step);
+  z-index: 2;
+}
+
+.moo-series-card__layer:nth-child(3) {
+  bottom: calc(var(--moo-series-layer-step) * 2);
+  left: calc(var(--moo-series-layer-step) * 2);
+  z-index: 1;
+}
+
+/* Applied to <LazyCover> via its className prop, so to its wrapper and its img alike. */
+.moo-series-card__cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.moo-series-card__cover-fallback {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--moo-surface-alt);
+}
+
+.moo-series-card__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.moo-series-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--moo-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.moo-series-card__count {
+  color: var(--moo-text-muted);
+  font-size: 12px;
+}
+
+/* ── SeriesDetailHeader ───────────────────────────────────────────────── */
+
+.moo-series-detail {
+  margin: 6px 0 12px;
+}
+
+.moo-series-detail__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* Same heights as the view-mode toggle beside it. */
+.moo-series-detail__back {
+  --moo-btn-border-color: var(--moo-border);
+  height: 32px;
+  padding: 0 12px 0 8px;
+  font-size: 13px;
+}
+
+/* >= 767px */
+@media screen and (min-width: 47.9375rem) {
+  .moo-series-detail__back {
+    height: 40px;
+  }
+}
+
+.moo-series-detail__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.moo-series-detail__count {
+  margin: 4px 0 0;
+  color: var(--moo-text-muted);
+  font-size: 12px;
 }
 
 /* ── FamilyShelfStatus (error / empty) ────────────────────────────────── */
@@ -1608,6 +1779,19 @@
 .moo-view-toggle__btn--last {
   border-radius: 0 var(--moo-global-border-radius)
     var(--moo-global-border-radius) 0;
+}
+
+/* ── ShelfGroupingToggle ──────────────────────────────────────────────── */
+
+/* Built on the shared .moo-segmented__item, which alone sets the height, same as
+   the settings page's size switch (.moo-icon-size__segment). */
+.moo-grouping-toggle {
+  flex-shrink: 0;
+}
+
+.moo-grouping-toggle__btn {
+  padding-inline: 12px;
+  white-space: nowrap;
 }
 
 /* ── SearchBar ────────────────────────────────────────────────────────── */

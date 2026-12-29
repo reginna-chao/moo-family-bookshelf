@@ -6,6 +6,12 @@ import { MAX_SYNC_UPLOAD_ATTEMPTS } from "@/sync/syncUpload";
 import { SYNC_PAUSED_MESSAGE } from "@/sync/syncBreaker";
 import { OVER_CAP_TITLE_PLACEHOLDER } from "@/sync/fieldCaps";
 import { SyncServerChangedError } from "@/sync/pinnedSyncApi";
+import { BOOKS_PUT_MAX_BYTES } from "moo-family-bookshelf-shared/api/bookFieldLimits";
+import {
+  bulkySeries,
+  jsonBytes,
+  padToJustUnderPutCap,
+} from "../../helpers/largeSeriesList";
 
 /**
  * `dialog/onboardingBooksUpload.ts` (#259) — onboarding's first sync is a
@@ -419,6 +425,51 @@ describe("uploadOnboardingBooks", () => {
         expect(books[0].author).toBe("新作者");
       },
     );
+  });
+
+  // Optional series fields must never fail the first sync (`shared/src/personal/seriesBodyFit.ts`).
+  describe("book series and the 2 MB cap", () => {
+    const ids = Array.from(
+      { length: 40 },
+      (_, i) => `2109${String(i).padStart(11, "0")}`,
+    );
+    const books = ids.map((id, i) => ({
+      ...scraped(id),
+      ...bulkySeries(i + 1),
+    }));
+    const small = ids.map((id) => saved(id, BoolFlag.TRUE));
+    const nearCap = padToJustUnderPutCap(small);
+
+    it("sends the series when the list fits", async () => {
+      const { api, updatePersonalBooks } = client(
+        [record(small, L0)],
+        [{ data: { ok: true } }],
+      );
+
+      await expect(upload(api, books)).resolves.toBeNull();
+
+      const sent: BookEntry[] = updatePersonalBooks.mock.calls[0][1].books;
+      expect(sent.map((b) => b.seriesOrder)).toEqual(ids.map((_, i) => i + 1));
+    });
+
+    it("drops only the series when the 409 re-read makes the list too large", async () => {
+      const { api, updatePersonalBooks } = client(
+        [record(small, L0), record(nearCap, L1)],
+        [CONFLICT, { data: { ok: true } }],
+      );
+
+      await expect(upload(api, books)).resolves.toBeNull();
+
+      const [first, second] = updatePersonalBooks.mock.calls.map(
+        ([, body]) => body,
+      );
+      expect(first.books[0].seriesOrder).toBe(1);
+      expect(second.expectedLastUpdated).toBe(L1);
+      expect(second.books).toEqual(
+        nearCap.map((b) => ({ ...b, isArchived: BoolFlag.FALSE })),
+      );
+      expect(jsonBytes(second)).toBeLessThanOrEqual(BOOKS_PUT_MAX_BYTES);
+    });
   });
 
   it("throws the circuit-breaker pause when the re-read no longer matches the scrape", async () => {

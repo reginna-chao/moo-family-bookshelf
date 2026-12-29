@@ -3,6 +3,8 @@ import { SearchBar } from "./SearchBar";
 import { CategoryFilter } from "./CategoryDropdown";
 import { ViewModeToggle } from "./ViewModeToggle";
 import { BookSortDropdown } from "./BookSortDropdown";
+import { ShelfGroupingToggle } from "./ShelfGroupingToggle";
+import type { ShelfGrouping } from "moo-family-bookshelf-shared/familyShelf/series";
 import type { BookSortMode } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import type { MemberBooks } from "./FamilyDataContext";
 import type { FamilyShelfBook } from "./useFamilyShelfBooks";
@@ -10,6 +12,8 @@ import type { FamilyShelfBook } from "./useFamilyShelfBooks";
 type ViewMode = "grid" | "row";
 
 export interface FamilyShelfToolbarProps {
+  grouping: ShelfGrouping;
+  onGroupingChange: (grouping: ShelfGrouping) => void;
   members: MemberBooks[];
   userId: string;
   filterMember: MemberFilterValue;
@@ -36,6 +40,8 @@ export interface FamilyShelfToolbarProps {
 
 /** Family-shelf header + filter controls (Extension). */
 export function FamilyShelfToolbar({
+  grouping,
+  onGroupingChange,
   members,
   userId,
   filterMember,
@@ -59,9 +65,13 @@ export function FamilyShelfToolbar({
   viewMode,
   onViewModeChange,
 }: FamilyShelfToolbarProps) {
+  const bySeries = grouping === "series";
   return (
     <>
-      <h3 className="moo-toolbar__heading">家庭開放書櫃</h3>
+      <div className="moo-toolbar__heading-row">
+        <h3 className="moo-toolbar__heading">家庭開放書櫃</h3>
+        <ShelfGroupingToggle grouping={grouping} onChange={onGroupingChange} />
+      </div>
 
       <div className="moo-toolbar__row">
         <div className="moo-toolbar__grow">
@@ -86,6 +96,7 @@ export function FamilyShelfToolbar({
             totalCount={searchTotalCount}
             filteredCount={searchFilteredCount}
             isFiltering={isFiltering}
+            unit={bySeries ? "個系列" : undefined}
           />
         </div>
         <CategoryFilter
@@ -95,7 +106,10 @@ export function FamilyShelfToolbar({
           open={categoryOpen}
           onToggle={onCategoryToggle}
         />
-        <ViewModeToggle mode={viewMode} onChange={onViewModeChange} />
+        {/* Series only come as cards, so there is no layout to switch. */}
+        {!bySeries && (
+          <ViewModeToggle mode={viewMode} onChange={onViewModeChange} />
+        )}
       </div>
     </>
   );

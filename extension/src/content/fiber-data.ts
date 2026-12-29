@@ -3,6 +3,7 @@
 
 import browser from "webextension-polyfill";
 import { isRealBookId } from "moo-family-bookshelf-shared/api/bookId";
+import { ATTR_BOOK_SERIES } from "./fiber-series";
 
 const FIBER_BRIDGE_LOAD_MS = 100;
 const FIBER_DATA_TIMEOUT_MS = 2000;
@@ -100,12 +101,15 @@ export interface LibraryFiberData {
 /**
  * One bridge request that stamps the cards and reads both the list total and
  * the account's library ids. Both attributes are cleared first, so a bridge
- * that never answers yields null for each — never a stale value.
+ * that never answers yields null for each — never a stale value. It also asks
+ * the bridge for the books' series: call `readBookSeries` (`fiber-series.ts`)
+ * right after this resolves, which reads the answer and clears the request.
  */
 export async function requestLibraryFiberData(): Promise<LibraryFiberData> {
   const root = document.documentElement;
   root.removeAttribute(ATTR_LIST_TOTAL);
   root.removeAttribute(ATTR_LIBRARY_IDS);
+  root.setAttribute(ATTR_BOOK_SERIES, "");
   await requestFiberData();
   return { listTotal: readListTotal(), libraryIds: readLibraryIds() };
 }

@@ -8,6 +8,9 @@ export const BOOK_CATEGORY_MAX_LENGTH = 100;
 /** The Extension never scrapes an ISBN; it only echoes the stored value (normally `""`). */
 export const BOOK_ISBN_MAX_LENGTH = 32;
 
+/** Largest `PUT /api/user/:id/books` body, in UTF-8 bytes: the Worker answers 413 above it. */
+export const BOOKS_PUT_MAX_BYTES = 2 * 1024 * 1024;
+
 /** Field → cap, in the order the Worker reports the FIRST over-cap field (its 400 message names it). */
 export const BOOK_TEXT_FIELD_LIMITS = [
   ["title", BOOK_TITLE_MAX_LENGTH],
