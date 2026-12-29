@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { visibleShelfBooks } from "moo-family-bookshelf-shared/publicShelf/shelfList";
 import {
   ApiClient,
   ApiError,
@@ -56,6 +57,12 @@ import {
  * makes `new Error(...)` throw, the assignment on the NEXT line never runs, so
  * `status` is absent and an expired link is reported as a transient failure the
  * user is invited to retry forever.
+ *
+ * Malformed shelf replies: what a reply can say about a shelf that is still open. `null` means 永久, so
+ * an expiry that is missing or no number refuses the whole reply, and so does an unusable shelf in the
+ * list: skipping it would hide a link that is still public. The picks and the mode are repaired, and a
+ * repair never turns a shelf into one that shows every shared book. Rules: `docs/architecture.md` →
+ * 伺服器回傳資料的檢查.
  */
 
 // Mock fetch globally
@@ -72,9 +79,17 @@ const SHELF: PublicShelf = {
   title: "小明 的公開書櫃",
   expiresDays: 30,
   createdAt: 1_700_000_000_000,
-  expiresAt: null,
+  expiresAt: 1_700_000_000_000 + 30 * 86_400_000,
   selectionMode: "all-shared",
 };
+
+/** A full body with hand-picked books, valid for creation and for an update. */
+interface PickedBody {
+  title: string;
+  expiresDays: number | null;
+  selectionMode: "explicit";
+  bookIds: string[];
+}
 
 /** A response whose body parses as JSON (the ordinary case). */
 function jsonResponse(body: unknown, status = 200) {
@@ -239,6 +254,52 @@ describe("ApiClient public-shelf envelope handling", () => {
       });
     });
 
+    // The dialog offers book selection only when `maxShelves` arrives, and reads the picks from the list.
+    it("hands through maxShelves and the picks of a hand-picked shelf", async () => {
+      const list = {
+        shelves: [{ ...SHELF, selectionMode: "explicit", bookIds: ["b1"] }],
+        maxShelves: 5,
+      };
+      mockFetch.mockResolvedValue(jsonResponse({ data: list }));
+
+      await expect(client.listPublicShelves(USER_ID)).resolves.toEqual(list);
+    });
+
+    it.each([
+      {
+        name: "creation",
+        path: "public-shelf",
+        method: "POST",
+        send: (c: ApiClient, body: PickedBody) =>
+          c.createPublicShelf(USER_ID, body),
+      },
+      {
+        name: "update",
+        path: `public-shelf/${SHELF_ID}`,
+        method: "PUT",
+        send: (c: ApiClient, body: PickedBody) =>
+          c.updatePublicShelf(USER_ID, SHELF_ID, body),
+      },
+    ])(
+      "sends the book selection of a $name unchanged",
+      async ({ path, method, send }) => {
+        mockFetch.mockResolvedValue(jsonResponse({ data: { shelf: SHELF } }));
+        const body: PickedBody = {
+          title: "書櫃",
+          expiresDays: null,
+          selectionMode: "explicit",
+          bookIds: ["b1", "b2"],
+        };
+
+        await send(client, body);
+
+        const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe(`${ENDPOINT}/api/user/${USER_ID}/${path}`);
+        expect(init.method).toBe(method);
+        expect(JSON.parse(String(init.body))).toEqual(body);
+      },
+    );
+
     it("throws EMPTY_RESPONSE when a 200 envelope carries neither data nor error", async () => {
       mockFetch.mockResolvedValue(jsonResponse({}));
 
@@ -354,6 +415,170 @@ describe("ApiClient public-shelf envelope handling", () => {
 
       expect(err).toMatchObject({ code: "SHELF_NOT_FOUND" });
     });
+  });
+
+  // See the header → "Malformed shelf replies".
+  describe("malformed shelf replies", () => {
+    /** Answer the next request with `data` as it looks off the wire: an `undefined` field is missing. */
+    function reply(data: unknown) {
+      const wire: unknown = JSON.parse(JSON.stringify({ data }));
+      mockFetch.mockResolvedValue(jsonResponse(wire));
+    }
+
+    async function listed(shelf: object) {
+      reply({ shelves: [shelf], maxShelves: 5 });
+      return (await client.listPublicShelves(USER_ID)).shelves[0];
+    }
+
+    async function expectRefused(promise: Promise<unknown>) {
+      const err = await captureRejection(promise);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ code: "INVALID_RESPONSE" });
+    }
+
+    const WRITES = [
+      {
+        name: "creation",
+        send: (c: ApiClient) =>
+          c.createPublicShelf(USER_ID, { title: "書櫃", expiresDays: 30 }),
+      },
+      {
+        name: "update",
+        send: (c: ApiClient) =>
+          c.updatePublicShelf(USER_ID, SHELF_ID, { title: "書櫃" }),
+      },
+      {
+        name: "token reset",
+        send: (c: ApiClient) => c.resetPublicShelfToken(USER_ID, SHELF_ID),
+      },
+    ];
+
+    it.each([
+      { name: "a number", bookIds: 5, picks: undefined },
+      { name: "a string", bookIds: "b1", picks: undefined },
+      { name: "null", bookIds: null, picks: undefined },
+      { name: "nothing", bookIds: undefined, picks: undefined },
+      {
+        name: "a list with other things in it",
+        bookIds: ["b1", 7, null, { id: "b2" }, ["b3"], "b4"],
+        picks: ["b1", "b4"],
+      },
+    ])("reads bookIds that are $name as a usable list or none", async (row) => {
+      const { bookIds, picks } = row;
+
+      await expect(
+        listed({ ...SHELF, selectionMode: "explicit", bookIds }),
+      ).resolves.toStrictEqual({
+        ...SHELF,
+        selectionMode: "explicit",
+        bookIds: picks ?? [],
+      });
+      await expect(listed({ ...SHELF, bookIds })).resolves.toStrictEqual({
+        ...SHELF,
+        ...(picks && { bookIds: picks }),
+      });
+    });
+
+    it.each([
+      { name: "an unknown word", selectionMode: "by-category" },
+      { name: "a number", selectionMode: 7 },
+      { name: "null", selectionMode: null },
+      { name: "an object", selectionMode: { toString: "all-shared" } },
+    ])(
+      "never reads a selectionMode that is $name as every shared book",
+      async ({ selectionMode }) => {
+        const shelf = await listed({ ...SHELF, selectionMode });
+
+        expect(typeof shelf.selectionMode).toBe("string");
+        expect(shelf.selectionMode).not.toBe("all-shared");
+        expect(
+          visibleShelfBooks(shelf, [{ bookId: "b1", isShared: 1 }]),
+        ).toEqual([]);
+      },
+    );
+
+    it("reads an unusable createdAt as 0", async () => {
+      await expect(
+        listed({ ...SHELF, createdAt: "yesterday" }),
+      ).resolves.toStrictEqual({ ...SHELF, createdAt: 0 });
+    });
+
+    // A server that predates multiple shelves sends no mode, no picks and no maxShelves.
+    it("passes an older server's reply through unchanged, adding no mode", async () => {
+      const { shelfId, shareToken, title, createdAt } = SHELF;
+      const old = {
+        shelves: [
+          {
+            shelfId,
+            shareToken,
+            title,
+            expiresDays: 30,
+            createdAt,
+            expiresAt: createdAt + 1,
+          },
+        ],
+      };
+      reply(old);
+
+      await expect(client.listPublicShelves(USER_ID)).resolves.toStrictEqual(
+        old,
+      );
+    });
+
+    it.each(
+      ["expiresAt", "expiresDays"].flatMap((field) =>
+        [
+          { name: "missing", value: undefined },
+          { name: "an object", value: {} },
+          { name: "a string", value: "30" },
+          { name: "null while the other one is a number", value: null },
+        ].map((bad) => ({ field, ...bad })),
+      ),
+    )(
+      "refuses every reply whose shelf has a $field that is $name",
+      async ({ field, value }) => {
+        const bad = { ...SHELF, [field]: value };
+
+        reply({ shelves: [SHELF, bad], maxShelves: 5 });
+        await expectRefused(client.listPublicShelves(USER_ID));
+        for (const { send } of WRITES) {
+          reply({ shelf: bad });
+          await expectRefused(send(client));
+        }
+      },
+    );
+
+    // Both numbers are SHELF itself, listed throughout this file.
+    it("reads an expiry that is null in both fields as a shelf that never expires", async () => {
+      const permanent = { ...SHELF, expiresAt: null, expiresDays: null };
+
+      await expect(listed(permanent)).resolves.toStrictEqual(permanent);
+    });
+
+    it.each([
+      { name: "no payload", list: null },
+      { name: "a bare array", list: [SHELF] },
+      { name: "no shelves", list: { maxShelves: 5 } },
+      { name: "shelves that are null", list: { shelves: null } },
+      { name: "shelves that are an object", list: { shelves: { 0: SHELF } } },
+      { name: "shelves that are a string", list: { shelves: "shelf" } },
+      { name: "a null among the shelves", list: { shelves: [SHELF, null] } },
+      { name: "an array among the shelves", list: { shelves: [SHELF, []] } },
+    ])("refuses a list reply with $name", async ({ list }) => {
+      reply(list);
+
+      await expectRefused(client.listPublicShelves(USER_ID));
+    });
+
+    it.each(WRITES)(
+      "refuses a $name reply that carries no shelf",
+      async ({ send }) => {
+        for (const data of [null, {}, { shelf: null }, { shelf: [SHELF] }]) {
+          reply(data);
+          await expectRefused(send(client));
+        }
+      },
+    );
   });
 
   // Hostile `code`/`message` must not kill `ApiError` construction; mirrors the

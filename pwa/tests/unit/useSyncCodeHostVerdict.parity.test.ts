@@ -112,12 +112,36 @@ const TWINS: TwinPair[] = [
       "A drift changes how many books one app shows per page, or when it resets the list after a search or filter, while the other app keeps the old behaviour. Apply the same edit to both files — or, since the hook has no app-specific dependency, move it into shared/ and delete both twins.",
   },
   {
-    what: "the public-shelf actions hook",
-    extension: "extension/src/dialog/usePublicShelfActions.ts",
-    pwa: "pwa/src/hooks/usePublicShelfActions.ts",
-    marker: "export function usePublicShelfActions({",
+    what: "the public-shelf list hook",
+    extension: "extension/src/dialog/usePublicShelfList.ts",
+    pwa: "pwa/src/hooks/usePublicShelfList.ts",
+    marker: "export function usePublicShelfList({",
     stake:
-      "This hook owns every write behind a public share link — create, rename, expiry, reset, delete — and its rule that a failed write never advances the screen past what the server confirmed; a drift lets one app show a link as deleted or saved when it is not. Each side is otherwise tested only through its PublicShareDialog, so apply the same edit to both files.",
+      "This hook owns the shelf list and every write behind a public share link — create, update, reset, delete — sent one at a time, and its rule that a failed write never advances the screen past what the server confirmed; a drift lets one app show a link as deleted or saved when it is not, or send a book selection to a server that would ignore it and publish every shared book. Apply the same edit to both files.",
+  },
+  {
+    what: "the public-shelf editor hook",
+    extension: "extension/src/dialog/usePublicShelfEditor.ts",
+    pwa: "pwa/src/hooks/usePublicShelfEditor.ts",
+    marker: "export function usePublicShelfEditor({",
+    stake:
+      "It decides when a shelf's name, expiry and books are saved and whether 返回 may leave; a drift lets one app drop an edit or leave the screen over a failed save while the other keeps it. Apply the same edit to both files.",
+  },
+  {
+    what: "the public-shelf link-actions hook",
+    extension: "extension/src/dialog/usePublicShelfLinkActions.ts",
+    pwa: "pwa/src/hooks/usePublicShelfLinkActions.ts",
+    marker: "export function usePublicShelfLinkActions({",
+    stake:
+      "It reports whether resetting a link or deleting a shelf worked; a drift lets one app hide a failure, so the user believes a link is closed while it still opens. Apply the same edit to both files.",
+  },
+  {
+    what: "the is-mounted hook",
+    extension: "extension/src/hooks/useIsMounted.ts",
+    pwa: "pwa/src/hooks/useIsMounted.ts",
+    marker: "export function useIsMounted(): () => boolean {",
+    stake:
+      "The public-share screens ask it before using a late reply; a drift lets one app act on a screen the user already left. Apply the same edit to both files — or, since the hook has no app-specific dependency, move it into shared/ and delete both twins.",
   },
   {
     what: "the client-side search hook",

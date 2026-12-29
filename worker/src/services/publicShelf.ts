@@ -10,8 +10,10 @@ import {
   type PublicShelvesRecord,
   type UserBooksRecord,
 } from "../kv/schema";
+import { hasPublicSnapshot } from "../kv/publicShelves";
 import { sanitizeCoverUrl, sanitizeReadmooUrl } from "../utils/validation";
 import { withoutSeries } from "moo-family-bookshelf-shared/api/bookSeries";
+import { visibleShelfBooks } from "moo-family-bookshelf-shared/publicShelf/shelfList";
 
 /**
  * Where a resolved shelf list came from:
@@ -62,53 +64,87 @@ export function resolvePublicShelves(
   return { shelves: [], source: "none" };
 }
 
-function sharedBooks(books: BookEntry[]): BookEntry[] {
-  return books.filter((b) => b.isShared === BoolFlag.TRUE);
-}
-
 /**
  * Read-side filter of `GET /api/public/:shareToken` (#461): a snapshot book is served only while the
- * owner's current record has that bookId shared. Keeps the snapshot's order and its own fields; a book
- * shared only in the current record stays out until the next save rebuilds the snapshot.
- * Rationale: docs/architecture.md → 公開書櫃的寫入與撤銷.
+ * owner's current record has that bookId shared and `shelf` — the current list's entry — still selects
+ * it. Keeps the snapshot's order and its own fields; a book the snapshot lacks stays out until the next
+ * save rebuilds it. Rationale: docs/architecture.md → 公開書櫃的寫入與撤銷.
  */
 export function keepCurrentlySharedBooks(
+  shelf: Pick<PublicShelf, "selectionMode" | "bookIds">,
   snapshotBooks: BookEntry[],
   currentBooks: BookEntry[],
 ): BookEntry[] {
-  const sharedIds = new Set(sharedBooks(currentBooks).map((b) => b.bookId));
-  return snapshotBooks.filter((b) => sharedIds.has(b.bookId));
+  const visibleIds = new Set(
+    visibleShelfBooks(shelf, currentBooks).map((b) => b.bookId),
+  );
+  return snapshotBooks.filter((b) => visibleIds.has(b.bookId));
 }
 
 /** Remaining lifetime in seconds, `undefined` = never expires; under `KV_MIN_TTL_SECONDS` ⇒ 0 (expired),
- *  so the caller deletes instead of a put KV would refuse. .claude/rules/backend.md → KV Key Patterns. */
+ *  so the caller never makes a put KV would refuse. .claude/rules/backend.md → KV Key Patterns. */
 function remainingTtlSeconds(expiresAt: number | null): number | undefined {
   if (expiresAt === null) return undefined;
   const remaining = Math.floor((expiresAt - Date.now()) / 1000);
   return remaining >= KV_MIN_TTL_SECONDS ? remaining : 0;
 }
 
-/** The single chokepoint for every `public:{shareToken}` snapshot: re-sanitizes `coverUrl` AND `readmooUrl`,
- *  drops the series fields. Do not bypass — .claude/rules/backend.md → KV Key Patterns (public shelves). */
+/** Can this shelf have a snapshot at all? False once expired or within KV's minimum TTL of expiring. */
+export function canHoldSnapshot(
+  shelf: Pick<PublicShelf, "expiresAt">,
+): boolean {
+  return remainingTtlSeconds(shelf.expiresAt) !== 0;
+}
+
+/** The sanitize half of the `buildSnapshot` chokepoint: shared books only, `coverUrl` AND `readmooUrl`
+ *  re-sanitized, series fields dropped. Split off so one books save runs it once for all shelves. */
+function publishableBooks(books: BookEntry[]): BookEntry[] {
+  return books
+    .filter((b) => b.isShared === BoolFlag.TRUE)
+    .map((b) => ({
+      ...withoutSeries(b),
+      coverUrl: sanitizeCoverUrl(b.coverUrl),
+      readmooUrl: sanitizeReadmooUrl(b.readmooUrl),
+    }));
+}
+
+/** The single chokepoint for every `public:{shareToken}` snapshot: `publishable` is always the output of
+ *  `publishableBooks`. Do not bypass — .claude/rules/backend.md → KV Key Patterns (public shelves). */
 function buildSnapshot(
   userId: string,
   shelf: PublicShelf,
-  books: BookEntry[],
+  publishable: BookEntry[],
 ): PublicShelfSnapshot {
   return {
     userId,
     shelfId: shelf.shelfId,
     title: shelf.title,
-    books: sharedBooks(books).map((b) => ({
-      ...withoutSeries(b),
-      coverUrl: sanitizeCoverUrl(b.coverUrl),
-      readmooUrl: sanitizeReadmooUrl(b.readmooUrl),
-    })),
+    books: visibleShelfBooks(shelf, publishable),
     createdAt: shelf.createdAt,
     expiresAt: shelf.expiresAt,
   };
 }
 
+/** The only `public:{shareToken}` put. `ttl` comes from `remainingTtlSeconds` and is never 0 here. */
+async function putSnapshot(
+  kv: KVNamespace,
+  userId: string,
+  shelf: PublicShelf,
+  ttl: number | undefined,
+  publishable: BookEntry[],
+): Promise<void> {
+  const snapshot = buildSnapshot(userId, shelf, publishable);
+  const opts: KVNamespacePutOptions = {};
+  if (ttl !== undefined) opts.expirationTtl = ttl;
+  await kv.put(
+    kvKeys.publicShelf(shelf.shareToken),
+    JSON.stringify(snapshot),
+    opts,
+  );
+}
+
+/** Write one shelf's snapshot whether or not it exists — for the public-shelf write handlers. A shelf with
+ *  too little time left has its snapshot deleted instead. */
 export async function writePublicSnapshot(
   kv: KVNamespace,
   userId: string,
@@ -120,12 +156,38 @@ export async function writePublicSnapshot(
     await kv.delete(kvKeys.publicShelf(shelf.shareToken));
     return;
   }
-  const snapshot = buildSnapshot(userId, shelf, books);
-  const opts: KVNamespacePutOptions = {};
-  if (ttl !== undefined) opts.expirationTtl = ttl;
-  await kv.put(
-    kvKeys.publicShelf(shelf.shareToken),
-    JSON.stringify(snapshot),
-    opts,
+  await putSnapshot(kv, userId, shelf, ttl, publishableBooks(books));
+}
+
+/**
+ * Bring existing snapshots in line with a books save. `shelves` must come from
+ * `resolvePublicShelves`. Two rules keep a stale list from doing harm: a missing
+ * snapshot is never created (the link was revoked), and a shelf that is expired
+ * or about to be is left alone entirely — no check, no delete (it may just have
+ * been reopened elsewhere). Rationale: docs/architecture.md → 找不到就不重建.
+ */
+export async function refreshPublicSnapshots(
+  kv: KVNamespace,
+  userId: string,
+  shelves: PublicShelf[],
+  books: BookEntry[],
+): Promise<void> {
+  const candidates = shelves
+    .map((shelf) => ({ shelf, ttl: remainingTtlSeconds(shelf.expiresAt) }))
+    .filter(({ ttl }) => ttl !== 0);
+  if (candidates.length === 0) return;
+
+  const present = await Promise.all(
+    candidates.map(({ shelf }) => hasPublicSnapshot(kv, shelf.shareToken)),
+  );
+  const targets = candidates.filter((_, i) => present[i]);
+  if (targets.length === 0) return;
+
+  // Built once for all shelves: two URL checks per book is the expensive part.
+  const publishable = publishableBooks(books);
+  await Promise.all(
+    targets.map(({ shelf, ttl }) =>
+      putSnapshot(kv, userId, shelf, ttl, publishable),
+    ),
   );
 }

@@ -357,11 +357,12 @@ async function seedMember(userId: string, familyId: string) {
 async function createShelf(
   userId: string,
   token: string,
-  opts?: { title?: string; expiresDays?: number | null },
+  opts?: { title?: string; expiresDays?: number | null; bookIds?: string[] },
 ): Promise<Json> {
   const body = {
     title: opts?.title ?? "我的公開書櫃",
     expiresDays: opts?.expiresDays !== undefined ? opts.expiresDays : 30,
+    ...(opts?.bookIds && { selectionMode: "explicit", bookIds: opts.bookIds }),
   };
   const res = await request("POST", `/api/user/${userId}/public-shelf`, {
     body: JSON.stringify(body),
@@ -478,16 +479,69 @@ describe("POST /api/user/:id/public-shelf", () => {
     expect(res.status).toBe(403);
   });
 
-  it("returns 409 when shelf limit reached", async () => {
+  it("creates five shelves of mixed types, each with its own link, and answers the sixth 409", async () => {
     await seedUser(USER_ID, AUTH_TOKEN);
-    await createShelf(USER_ID, AUTH_TOKEN);
+    const expected: { token: string; bookIds: string[] }[] = [];
+    for (const [i, bookIds] of [
+      null,
+      ["book1"],
+      null,
+      ["book3"],
+      ["book3", "book1"],
+    ].entries()) {
+      const { res, json } = await createShelf(USER_ID, AUTH_TOKEN, {
+        title: `書單 ${i + 1}`,
+        bookIds: bookIds ?? undefined,
+      });
+      expect(res.status).toBe(201);
+      expected.push({
+        token: json.data.shelf.shareToken,
+        // The snapshot follows the owner's book order, not the order of the picks.
+        bookIds: ["book1", "book3"].filter(
+          (id) => bookIds?.includes(id) ?? true,
+        ),
+      });
+    }
+    const listBefore = await kv.get(kvKeys.publicShelves(USER_ID));
 
     const { res, json } = await createShelf(USER_ID, AUTH_TOKEN, {
-      title: "Second",
+      title: "第六份",
     });
 
     expect(res.status).toBe(409);
     expect(json.error.code).toBe("MAX_SHELVES_REACHED");
+    expect(await kv.get(kvKeys.publicShelves(USER_ID))).toBe(listBefore);
+    expect((await pointerShelves(USER_ID))?.map((s) => s.title)).toEqual([
+      "書單 1",
+      "書單 2",
+      "書單 3",
+      "書單 4",
+      "書單 5",
+    ]);
+    for (const { token, bookIds } of expected) {
+      const page = await request("GET", `/api/public/${token}`);
+      expect(page.status).toBe(200);
+      const { data } = (await page.json()) as Json;
+      expect(data.books.map((b: Json) => b.bookId)).toEqual(bookIds);
+    }
+  });
+
+  it("counts an expired shelf against the limit, and deleting one frees a place", async () => {
+    await seedUser(USER_ID, AUTH_TOKEN);
+    for (let i = 0; i < 5; i += 1) await createShelf(USER_ID, AUTH_TOKEN);
+    const shelves = (await pointerShelves(USER_ID)) ?? [];
+    shelves[0].expiresAt = Date.now() - 1;
+    await kv.put(kvKeys.publicShelves(USER_ID), JSON.stringify({ shelves }));
+
+    expect((await createShelf(USER_ID, AUTH_TOKEN)).res.status).toBe(409);
+
+    const deleted = await request(
+      "DELETE",
+      `/api/user/${USER_ID}/public-shelf/${shelves[0].shelfId}`,
+      { token: AUTH_TOKEN },
+    );
+    expect(deleted.status).toBe(204);
+    expect((await createShelf(USER_ID, AUTH_TOKEN)).res.status).toBe(201);
   });
 
   it("returns 400 when user has no books record", async () => {
@@ -512,7 +566,7 @@ describe("GET /api/user/:id/public-shelf", () => {
 
     expect(res.status).toBe(200);
     const json = (await res.json()) as Json;
-    expect(json.data.shelves).toEqual([]);
+    expect(json.data).toEqual({ shelves: [], maxShelves: 5 });
   });
 
   it("returns existing shelf", async () => {
@@ -527,6 +581,7 @@ describe("GET /api/user/:id/public-shelf", () => {
     const json = (await res.json()) as Json;
     expect(json.data.shelves).toHaveLength(1);
     expect(json.data.shelves[0].title).toBe("我的公開書櫃");
+    expect(json.data.maxShelves).toBe(5);
   });
 
   it("returns 401 without auth", async () => {
@@ -2426,13 +2481,12 @@ describe("PATCH /api/user/:id/books side-effect", () => {
 // ── DELETE /api/user/:id — cleanup ────────────────────────────
 
 describe("DELETE /api/user/:id — public shelf cleanup", () => {
-  it("deletes public shelf KV entries when user is deleted", async () => {
+  it("deletes every public shelf's KV entries when user is deleted", async () => {
     await seedUser(USER_ID, AUTH_TOKEN);
-    const { json: created } = await createShelf(USER_ID, AUTH_TOKEN);
-    const shareToken = created.data.shelf.shareToken;
+    for (let i = 0; i < 5; i += 1) await createShelf(USER_ID, AUTH_TOKEN);
 
-    // Verify snapshot exists
-    expect(await kv.get(kvKeys.publicShelf(shareToken))).not.toBeNull();
+    // Verify the snapshots exist
+    expect((await kv.list({ prefix: "public:" })).keys).toHaveLength(5);
 
     const res = await request("DELETE", `/api/user/${USER_ID}`, {
       token: AUTH_TOKEN,
@@ -2440,8 +2494,9 @@ describe("DELETE /api/user/:id — public shelf cleanup", () => {
 
     expect(res.status).toBe(200);
 
-    // Verify snapshot cleaned up
-    expect(await kv.get(kvKeys.publicShelf(shareToken))).toBeNull();
+    // Verify the snapshots were cleaned up
+    expect((await kv.list({ prefix: "public:" })).keys).toEqual([]);
+    expect(await kv.get(kvKeys.publicShelves(USER_ID))).toBeNull();
   });
 });
 

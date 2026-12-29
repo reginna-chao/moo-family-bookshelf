@@ -25,7 +25,8 @@ moo-family-bookshelf/
 ├── shared/                      # Cross-app TypeScript library (no build step)
 │   ├── src/
 │   │   ├── account/            # Email shape rule shared by the Extension scraper / cookie parser and the PWA login form
-│   │   ├── api/                # Wire types (BoolFlag / envelope / family / personal-books / public-shelf / verify records) + endpoint URL validation + sync-code @host classification + backend data-field runtime coercion + member / bookshelf / personal-books / verify-method payload validation + issued-credential check (auth token / expiry) + the shared envelope reader + hex-id assertion + the already-deleted account error code + account-settings values and guards (auto-sync interval / floating-icon size) + the account-settings record, its response validation, the shared `accountSettings` requests and their copy + the `/api/version` fetch + the book's series fields (all three or none) and the PUT-books size cap
+│   │   ├── api/                # Wire types (BoolFlag / envelope / family / personal-books / public-shelf / verify records) + endpoint URL validation + sync-code @host classification + backend data-field runtime coercion + member / bookshelf / personal-books / public-shelf / verify-method payload validation + issued-credential check (auth token / expiry) + the shared envelope reader + hex-id assertion + the already-deleted account error code + account-settings values and guards (auto-sync interval / floating-icon size) + the account-settings record, its response validation, the shared `accountSettings` requests and their copy + the `/api/version` fetch + the book's series fields (all three or none) and the PUT-books size cap
+│   │   ├── async/              # Serial write queue (one write at a time, minimum gap, optional timeout), used by the Extension's account-settings writes and all public-shelf writes
 │   │   ├── borrow/             # Borrow wire types + borrow-list payload validation + borrow-request failure copy (error code → 繁中 string) + borrow-history cap and its UI hints + the borrowed-books request with its response validation + the 借閱中 / 借閱過 mark rules and labels + the member can-lend map
 │   │   ├── config/             # Readmoo host/selector config, report links
 │   │   ├── crypto/             # deriveUserId / sha256Hex + sync code encode/decode
@@ -34,7 +35,7 @@ moo-family-bookshelf/
 │   │   ├── icons/              # Inline brand SVG paths
 │   │   ├── invite/             # Invite message templates
 │   │   ├── personal/           # Personal-shelf save strategy (PUT vs PATCH) + full-PUT conflict rebase + series fields dropped from an over-cap PUT + save-error copy
-│   │   ├── publicShelf/        # Public-shelf local-vs-server divergence rule
+│   │   ├── publicShelf/        # Public-shelf local-vs-server divergence rule + shelf-list rules (visible books / hidden picks / expiry / order / picks to save / server limit) + one shelf's unanswered edits and which failures certainly stored nothing + the edit hook's return type + the one queue all shelf writes go through
 │   │   ├── recovery/           # Forgot-secret hint copy (question / link label / self-hosted fallback)
 │   │   ├── safeUrl/            # Readmoo cover / book URL render-time filters (return `String(url)`)
 │   │   ├── storePage/          # Store-page chip index (build / parse / lookup) + chip copy (#313)

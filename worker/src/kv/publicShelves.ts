@@ -56,6 +56,22 @@ export async function getPublicSnapshot(
   return kv.get<PublicShelfSnapshot>(kvKeys.publicShelf(token), "json");
 }
 
+/**
+ * Does `public:{shareToken}` exist? One read. A snapshot can hold the whole
+ * book list, so it is read as a stream and cancelled at once instead of being
+ * decoded. KV also caches a miss: a snapshot written moments ago in another
+ * location can read as absent for up to about 60 seconds.
+ */
+export async function hasPublicSnapshot(
+  kv: KVNamespace,
+  token: string,
+): Promise<boolean> {
+  const stream = await kv.get(kvKeys.publicShelf(token), "stream");
+  if (stream === null) return false;
+  await stream.cancel();
+  return true;
+}
+
 /** Delete `public:{shareToken}` — revoke / rotate the published snapshot. */
 export async function deletePublicSnapshot(
   kv: KVNamespace,

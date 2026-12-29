@@ -3556,11 +3556,24 @@
 .moo-public-share {
   background: #fff;
   border-radius: var(--moo-panel-border-radius);
-  padding: 20px;
-  width: 360px;
+  --moo-public-share-pad: 20px;
+  padding: var(--moo-public-share-pad);
+  width: 440px;
+  max-width: calc(100% - 32px);
   max-height: 80vh;
   overflow-y: auto;
+  line-height: 1.5;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+:where(.moo-public-share) :where(p, ul, fieldset) {
+  margin: 0;
+}
+
+/* Button heights are the same on phone and desktop, whatever line-height is inherited. */
+.moo-public-share .moo-button {
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 /* Container is focused programmatically on open (tabIndex=-1); suppress the UA
@@ -3571,15 +3584,43 @@
 
 .moo-public-share__header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 12px;
   margin-bottom: 16px;
+}
+
+.moo-public-share .moo-public-share__back {
+  gap: 4px;
+  padding: 4px 0;
+  margin: -4px 0;
+  font-size: 13px;
+}
+
+.moo-public-share .moo-public-share__back[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .moo-public-share__title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+}
+
+/* Focused by script when a screen opens; it is not a control, so it shows no ring. */
+.moo-public-share__title:focus {
+  outline: none;
+}
+
+.moo-public-share__back + .moo-public-share__title {
+  border-left: 1px solid var(--moo-border);
+  padding-left: 12px;
+}
+
+.moo-public-share__saving {
+  flex: 1;
+  font-size: 12px;
+  color: var(--moo-text-muted);
 }
 
 /* Built on .moo-button .moo-button--ghost-icon. Object keeps the 4px pad and
@@ -3608,6 +3649,11 @@
 }
 
 .moo-public-share__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
   background: var(--moo-danger-bg);
   color: var(--moo-danger);
   padding: 8px 12px;
@@ -3616,16 +3662,236 @@
   margin-bottom: 12px;
 }
 
+.moo-public-share__error-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.moo-public-share__error-actions .moo-button {
+  background-color: var(--moo-surface);
+}
+
+.moo-public-share__warn,
+.moo-public-share__ok {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--moo-global-border-radius);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.moo-public-share__warn {
+  background: var(--moo-warn-bg);
+  border: 1px solid #fbbf24;
+  color: var(--moo-warn-text);
+}
+
+.moo-public-share__ok {
+  background: var(--moo-success-bg);
+  color: #166534;
+  margin-bottom: 12px;
+}
+
+.moo-public-share__warn > svg,
+.moo-public-share__ok > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.moo-public-share__warn-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .moo-public-share__muted {
   color: var(--moo-text-faint);
   text-align: center;
   padding: 16px;
 }
 
+.moo-public-share__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 12px 16px;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--moo-text-slate600);
+}
+
+.moo-public-share__empty--list {
+  flex: 1;
+  justify-content: center;
+}
+
+.moo-public-share__empty > svg {
+  color: var(--moo-text-faint);
+}
+
+.moo-public-share__empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--moo-text);
+  overflow-wrap: anywhere;
+}
+
+.moo-public-share__empty .moo-button {
+  margin-top: 8px;
+}
+
+/* List screen */
+.moo-public-share__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.moo-public-share__count {
+  font-size: 13px;
+  color: var(--moo-text-slate600);
+  font-variant-numeric: tabular-nums;
+}
+
+.moo-public-share__count strong {
+  font-weight: 600;
+  color: var(--moo-text);
+}
+
+.moo-public-share__full {
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--moo-warn-text);
+}
+
+.moo-public-share__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.moo-public-share__card {
+  min-width: 0;
+  padding: 12px;
+  background: var(--moo-surface-subtle);
+  border: 1px solid var(--moo-border);
+  border-radius: var(--moo-global-border-radius);
+}
+
+.moo-public-share__card--fresh {
+  border-color: var(--moo-success);
+}
+
+.moo-public-share__card .moo-public-share__warn {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+}
+
+.moo-public-share__chips {
+  display: flex;
+  gap: 6px;
+}
+
+.moo-public-share__chip {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--moo-border);
+  color: var(--moo-text-strong);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.moo-public-share__chip--all {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.moo-public-share__chip--expired {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.moo-public-share__card-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 6px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.moo-public-share__card-line {
+  margin: -4px 0 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--moo-text-slate600);
+}
+
+.moo-public-share__card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.moo-public-share__card-meta {
+  font-size: 12px;
+  color: var(--moo-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.moo-public-share__card-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Create and edit screens */
 .moo-public-share__form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+}
+
+.moo-public-share__form .moo-public-share__error {
+  margin-bottom: 0;
+}
+
+.moo-public-share__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.moo-public-share__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--moo-text-muted);
+}
+
+.moo-public-share__hint--center {
+  text-align: center;
+}
+
+.moo-public-share__hint--warn {
+  color: var(--moo-warn-text);
 }
 
 .moo-public-share__field {
@@ -3636,71 +3902,148 @@
   font-weight: 500;
 }
 
-/* Unified with the app-wide control height standard (desktop 40px / mobile
-   32px), matching .moo-search__input / .moo-form-select. box-sizing:border-box
-   comes from the global `*` reset. Border uses the standard --moo-border
-   (#e2e8f0), matching every other control in the app. */
-/* Built on the shared .moo-form-input (40px box, border, hover/focus border +
-   ring). Object only drops the font-size to 13px (base is 14px). */
+/* On top of .moo-form-input: 40px high on phone and desktop alike. */
 .moo-public-share__input {
+  width: 100%;
+  min-width: 0;
   font-size: 13px;
+  text-overflow: ellipsis;
 }
 
-.moo-public-share__input--mobile {
-  height: 32px;
-}
-
-/* The expires <select> now takes the shared chevron from
-   .moo-form-input--select (applied alongside .moo-public-share__input in the
-   TSX), so it needs no standalone chrome — only the 32px mobile height below. */
-.moo-public-share__select--mobile {
-  height: 32px;
-}
-
-.moo-public-share__url-input {
-  flex: 1;
+.moo-public-share__input--link {
   font-size: 12px;
+  color: var(--moo-text-slate600);
 }
 
-.moo-public-share__link-label {
-  font-size: 12px;
-  color: var(--moo-text-muted);
-  margin: 0 0 4px;
-}
-
-.moo-public-share__url-row {
+.moo-public-share__row {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 8px;
 }
 
-.moo-public-share__copied {
-  font-size: 11px;
-  color: var(--moo-success);
+.moo-public-share__row .moo-button {
+  flex-shrink: 0;
+}
+
+.moo-public-share__source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.moo-public-share__source legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.moo-public-share__radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--moo-border);
+  border-radius: var(--moo-global-border-radius);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .moo-public-share__source:not(:disabled) .moo-public-share__radio:hover {
+    border-color: var(--moo-primary);
+  }
+}
+
+.moo-public-share__radio--on {
+  border-color: var(--moo-primary);
+  background: var(--moo-primary-bg);
+}
+
+.moo-public-share__radio:has(:focus-visible) {
+  box-shadow: var(--moo-input-focus-boxshadow);
+}
+
+.moo-public-share__radio input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--moo-primary);
+}
+
+.moo-public-share__radio input:focus-visible {
+  outline: none;
+}
+
+.moo-public-share__radio-label,
+.moo-public-share__radio-hint {
+  display: block;
+}
+
+.moo-public-share__radio-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.moo-public-share__radio-hint {
+  font-size: 12px;
+  color: var(--moo-text-slate600);
+}
+
+.moo-public-share__picks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 8px 12px;
+  background: var(--moo-surface-subtle);
+  border: 1px solid var(--moo-border);
+  border-radius: var(--moo-global-border-radius);
+}
+
+.moo-public-share__picks-count {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--moo-text-strong);
+}
+
+.moo-public-share__minis {
+  display: flex;
+}
+
+/* LazyCover puts its class on the wrapper and the image, so the border and overlap sit out here. */
+.moo-public-share__mini {
+  overflow: hidden;
+  margin-left: -8px;
+  border: 1px solid var(--moo-surface);
+  border-radius: 3px;
+}
+
+.moo-public-share__mini:first-child {
+  margin-left: 0;
+}
+
+.moo-public-share__mini-cover {
+  display: block;
+  width: 20px;
+  height: 30px;
+  object-fit: cover;
+  background: var(--moo-surface-alt);
 }
 
 .moo-public-share__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-/* Taller 8px vertical padding kept (differs from --sm's 6px). */
-.moo-public-share__primary-btn {
-  padding: 8px 14px;
-}
-
-/* Icon+text buttons: tighter 12px horizontal padding, 12px font and 4px icon
-   gap kept; color/border/hover come from .moo-button--ghost / --outline-danger. */
-.moo-public-share__secondary-btn {
-  padding: 6px 12px;
+.moo-public-share__actions .moo-button {
   gap: 4px;
-  font-size: 12px;
-}
-
-.moo-public-share__danger-btn {
   padding: 6px 12px;
-  gap: 4px;
-  font-size: 12px;
 }
 
 .moo-public-share__confirm {
@@ -3708,17 +4051,232 @@
   border: 1px solid #fbbf24;
   border-radius: var(--moo-global-border-radius);
   padding: 12px;
-}
-
-.moo-public-share__confirm-text {
-  margin: 0;
   font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  scroll-margin: var(--moo-public-share-pad);
 }
 
 .moo-public-share__confirm-row {
   display: flex;
   gap: 8px;
   margin-top: 8px;
+}
+
+/* Picker: the list scrolls between a fixed header and footer, inside the dialog's 80vh. */
+.moo-public-share__picker {
+  display: flex;
+  flex-direction: column;
+  height: min(560px, calc(80vh - 2 * var(--moo-public-share-pad)));
+}
+
+.moo-public-share__search {
+  position: relative;
+}
+
+.moo-public-share__search svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--moo-text-muted);
+}
+
+.moo-public-share__search .moo-public-share__input {
+  padding-left: 32px;
+}
+
+.moo-public-share__tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.moo-public-share__tools .moo-public-share__count {
+  flex: 1;
+}
+
+.moo-public-share__tool {
+  padding: 4px 10px;
+  border: 1px solid var(--moo-text-fainter);
+  border-radius: var(--moo-global-border-radius);
+  background: var(--moo-surface);
+  color: var(--moo-text-slate600);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .moo-public-share__tool:hover:not(:disabled) {
+    border-color: var(--moo-primary);
+    background: var(--moo-primary-bg);
+    color: var(--moo-primary);
+  }
+}
+
+.moo-public-share__tool[aria-pressed="true"] {
+  border-color: var(--moo-primary);
+  background: var(--moo-primary-bg);
+  color: var(--moo-primary);
+}
+
+.moo-public-share__tool:focus-visible {
+  outline: none;
+  border-color: var(--moo-primary);
+  box-shadow: var(--moo-input-focus-boxshadow);
+}
+
+.moo-public-share__tool:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Runs to the dialog's edges, so its scrollbar and the rows' focus rings are not cut off. */
+.moo-public-share__books {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--moo-public-share-pad));
+  padding: 4px var(--moo-public-share-pad) 12px;
+}
+
+.moo-public-share__books:focus-visible {
+  outline: 2px solid var(--moo-primary);
+  outline-offset: -2px;
+}
+
+.moo-public-share__book {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--moo-global-border-radius);
+  background: var(--moo-surface-subtle);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .moo-public-share__book:hover {
+    box-shadow: var(--moo-hover-box-shadow);
+  }
+}
+
+.moo-public-share__book--on {
+  background: var(--moo-primary-bg);
+}
+
+.moo-public-share__book:has(:focus-visible) {
+  box-shadow: 0 0 0 2px var(--moo-primary);
+}
+
+.moo-public-share__book input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--moo-primary);
+}
+
+.moo-public-share__book input:focus-visible {
+  outline: none;
+}
+
+.moo-public-share__book-cover {
+  display: block;
+  flex-shrink: 0;
+  width: 40px;
+  height: 60px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--moo-surface-alt);
+}
+
+.moo-public-share__book-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.moo-public-share__book-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.moo-public-share__book-title,
+.moo-public-share__book-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moo-public-share__book-title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.moo-public-share__book-author {
+  display: block;
+  font-size: 12px;
+  color: var(--moo-text-muted);
+}
+
+.moo-public-share__book-archived {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: var(--moo-warn-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.moo-public-share__more {
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+.moo-public-share__footer {
+  display: flex;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--moo-public-share-pad))
+    calc(-1 * var(--moo-public-share-pad));
+  padding: 12px var(--moo-public-share-pad);
+  border-top: 1px solid var(--moo-border);
+}
+
+.moo-public-share__footer .moo-button {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.moo-public-share__confirm-picks {
+  flex: 1;
+}
+
+/* Phone: tighter side padding only; every control keeps its desktop height. */
+@media screen and (max-width: 767px) {
+  .moo-public-share {
+    --moo-public-share-pad: 16px;
+  }
+
+  .moo-public-share__card-actions svg {
+    display: none;
+  }
+
+  .moo-public-share__book-title {
+    font-size: 13px;
+  }
 }
 
 /* ── QrCodeLink ───────────────────────────────────────────────────────── */

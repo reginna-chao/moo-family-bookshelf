@@ -43,7 +43,8 @@ function isRecordLike(value: unknown): boolean {
  *    same helper and hits the pass-through branch. The one case today is
  *    `sanitizePublicShelfResultText`'s `shelf`, and that is the right outcome:
  *    a blank shelf would render a share URL built on an empty token, which is a
- *    worse lie than "no shelf". Callers guard it (`shelf ? … : ""`).
+ *    worse lie than "no shelf". `./publicShelfValidation.ts` runs first and
+ *    rejects a reply without a shelf, so this is only the second line.
  *    That renders as an EMPTY state instead of throwing on the first field
  *    read — the same degradation philosophy as `""` for text, one level up.
  *

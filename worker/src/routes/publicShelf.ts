@@ -4,6 +4,7 @@ import type { Env } from "../utils/env";
 import {
   MAX_PUBLIC_SHELVES,
   type PublicShelf,
+  type PublicShelfSelection,
   type PublicShelfSnapshot,
   type PublicShelvesRecord,
   type UserBooksRecord,
@@ -12,6 +13,7 @@ import {
   getPublicShelves,
   putPublicShelves,
   getPublicSnapshot,
+  hasPublicSnapshot,
   deletePublicSnapshot,
 } from "../kv/publicShelves";
 import { getAccountDeletingMark } from "../kv/accountDeleting";
@@ -33,10 +35,15 @@ import {
   ShareTokenParam,
 } from "../schemas/common";
 import {
+  canHoldSnapshot,
   writePublicSnapshot,
   resolvePublicShelves,
   keepCurrentlySharedBooks,
 } from "../services/publicShelf";
+import {
+  applyShelfSelection,
+  parseShelfSelection,
+} from "../services/publicShelfSelection";
 
 // ── Helpers ────────────────────────────────────────────────────
 
@@ -150,19 +157,112 @@ function snapshotOutlivesShelf(
   return snapshotExpiresAt === null || snapshotExpiresAt > shelfExpiresAt;
 }
 
-/** Live = the owner's shelf list still has `shelfId` with THIS token and the snapshot does not outlive it
- *  (monotonic). Rationale: .claude/rules/backend.md → KV Key Patterns (read-side guard). */
-function isSnapshotLive(
+/** The shelf this snapshot belongs to, or `null` when it is dead. Live = the owner's list still has `shelfId`
+ *  with THIS token and the snapshot does not outlive it. .claude/rules/backend.md → KV Key Patterns. */
+function findLiveShelf(
   snapshot: PublicShelfSnapshot,
   shareToken: string,
   shelves: PublicShelf[],
-): boolean {
+): PublicShelf | null {
   const shelf = shelves.find((s) => s.shelfId === snapshot.shelfId);
-  if (!shelf) return false;
-  return (
-    shelf.shareToken === shareToken &&
-    !snapshotOutlivesShelf(snapshot.expiresAt, shelf.expiresAt)
-  );
+  if (!shelf || shelf.shareToken !== shareToken) return null;
+  if (snapshotOutlivesShelf(snapshot.expiresAt, shelf.expiresAt)) return null;
+  return shelf;
+}
+
+/** The field errors POST and PUT share, checked in this order: title, expiresDays, book selection. */
+const INVALID_TITLE = {
+  code: "INVALID_TITLE",
+  message: "Title must be 1–60 characters",
+};
+const INVALID_EXPIRES_DAYS = {
+  code: "INVALID_EXPIRES_DAYS",
+  message: "expiresDays must be 7, 30, 60, 90, or null",
+};
+const INVALID_BOOK_SELECTION = {
+  code: "INVALID_BOOK_SELECTION",
+  message:
+    "selectionMode must be all-shared (without bookIds) or explicit with a valid bookIds list",
+};
+
+function expiresAtFrom(expiresDays: number | null, now: number): number | null {
+  return expiresDays ? now + expiresDays * 86_400_000 : null;
+}
+
+/** The fields a PUT body names; an absent one is left as stored. */
+interface ShelfEdit {
+  title?: string;
+  expiresDays?: number | null;
+  selection: PublicShelfSelection | null;
+}
+
+type ShelfEditResult =
+  { ok: true; edit: ShelfEdit } | { ok: false; code: string; message: string };
+
+function parseShelfEdit(body: Record<string, unknown>): ShelfEditResult {
+  const { title, expiresDays, selectionMode, bookIds } = body;
+  if (
+    [title, expiresDays, selectionMode, bookIds].every((v) => v === undefined)
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_PAYLOAD",
+      message: "At least one of title or expiresDays is required",
+    };
+  }
+
+  const edit: ShelfEdit = { selection: null };
+  if (title !== undefined) {
+    const sanitized = sanitizePublicShelfTitle(title);
+    if (sanitized === null) return { ok: false, ...INVALID_TITLE };
+    edit.title = sanitized;
+  }
+  if (expiresDays !== undefined) {
+    if (!isValidExpiresDays(expiresDays)) {
+      return { ok: false, ...INVALID_EXPIRES_DAYS };
+    }
+    edit.expiresDays = expiresDays;
+  }
+  const parsed = parseShelfSelection(body);
+  if (!parsed.ok) return { ok: false, ...INVALID_BOOK_SELECTION };
+  edit.selection = parsed.selection;
+  return { ok: true, edit };
+}
+
+function applyShelfEdit(shelf: PublicShelf, edit: ShelfEdit): PublicShelf {
+  const next = edit.selection
+    ? applyShelfSelection(shelf, edit.selection)
+    : { ...shelf };
+  if (edit.title !== undefined) next.title = edit.title;
+  if (edit.expiresDays !== undefined) {
+    next.expiresDays = edit.expiresDays;
+    next.expiresAt = expiresAtFrom(edit.expiresDays, Date.now());
+  }
+  return next;
+}
+
+/** Store an edited shelf. `false` = nothing written: the shelf is live but its snapshot is gone, so the
+ *  link counts as revoked. Write orders: docs/architecture.md → 找不到就不重建. */
+async function saveEditedShelf(
+  kv: KVNamespace,
+  userId: string,
+  { record, shelves, idx }: ShelfLookup,
+  edited: PublicShelf,
+): Promise<boolean> {
+  const stored = shelves[idx];
+  const list = shelves.map((s, i) => (i === idx ? edited : s));
+
+  if (!canHoldSnapshot(stored)) {
+    // Expired: snapshot first, so a failed list put leaves it expired and the owner can press again.
+    await writePublicSnapshot(kv, userId, edited, record.books);
+    await writePublicShelves(kv, userId, list);
+    return true;
+  }
+
+  if (!(await hasPublicSnapshot(kv, stored.shareToken))) return false;
+  await writePublicShelves(kv, userId, list);
+  await writePublicSnapshot(kv, userId, edited, record.books);
+  return true;
 }
 
 // ── Route definitions (authenticated) ────────────────────────
@@ -215,6 +315,7 @@ const updatePublicShelfRoute = createRoute({
     401: jsonRes("Unauthorized"),
     403: jsonRes("Forbidden"),
     404: jsonRes("Shelf not found"),
+    409: jsonRes("Public link missing"),
     429: jsonRes("Rate limited"),
   },
 });
@@ -288,7 +389,8 @@ publicShelfRoutes.openapi(getPublicShelvesRoute, async (c) => {
 
   // Pointer key first; the books record is read only for an un-migrated owner.
   const shelves = await readPublicShelves(c.env.KV, userId);
-  return c.json({ data: { shelves } });
+  // `maxShelves` also tells a client that this server knows book selection.
+  return c.json({ data: { shelves, maxShelves: MAX_PUBLIC_SHELVES } });
 });
 
 // POST /api/user/:id/public-shelf
@@ -319,17 +421,26 @@ publicShelfRoutes.openapi(createPublicShelfRoute, async (c) => {
 
   const title = sanitizePublicShelfTitle(body.title);
   if (title === null) {
-    return jsonError(c, 400, "INVALID_TITLE", "Title must be 1–60 characters");
+    return jsonError(c, 400, INVALID_TITLE.code, INVALID_TITLE.message);
   }
-  if (!isValidExpiresDays(body.expiresDays)) {
+  const { expiresDays } = body;
+  if (!isValidExpiresDays(expiresDays)) {
     return jsonError(
       c,
       400,
-      "INVALID_EXPIRES_DAYS",
-      "expiresDays must be 7, 30, 60, 90, or null",
+      INVALID_EXPIRES_DAYS.code,
+      INVALID_EXPIRES_DAYS.message,
     );
   }
-  const expiresDays = body.expiresDays as number | null;
+  const parsedSelection = parseShelfSelection(body);
+  if (!parsedSelection.ok) {
+    return jsonError(
+      c,
+      400,
+      INVALID_BOOK_SELECTION.code,
+      INVALID_BOOK_SELECTION.message,
+    );
+  }
 
   // Pointer key + books record in parallel: the shelf list comes from the
   // resolver, the record is still what makes a snapshot possible at all.
@@ -363,8 +474,8 @@ publicShelfRoutes.openapi(createPublicShelfRoute, async (c) => {
     title,
     expiresDays,
     createdAt: now,
-    expiresAt: expiresDays ? now + expiresDays * 86_400_000 : null,
-    selectionMode: "all-shared",
+    expiresAt: expiresAtFrom(expiresDays, now),
+    ...(parsedSelection.selection ?? { selectionMode: "all-shared" }),
   };
 
   // Snapshot FIRST: once the list is visible its snapshot can be found (#468). A failed list put removes the
@@ -409,63 +520,23 @@ publicShelfRoutes.openapi(updatePublicShelfRoute, async (c) => {
   }
   // Non-object JSON body ⇒ `{}` ⇒ the no-fields INVALID_PAYLOAD 400 below (a
   // bare `null` used to throw here and answer 500) — same rule as create.
-  const body: Record<string, unknown> = isJsonObject(parsed) ? parsed : {};
-
-  const hasTitle = body.title !== undefined;
-  const hasExpires = body.expiresDays !== undefined;
-  if (!hasTitle && !hasExpires) {
-    return jsonError(
-      c,
-      400,
-      "INVALID_PAYLOAD",
-      "At least one of title or expiresDays is required",
-    );
-  }
-
-  let newTitle: string | undefined;
-  if (hasTitle) {
-    const sanitized = sanitizePublicShelfTitle(body.title);
-    if (sanitized === null) {
-      return jsonError(
-        c,
-        400,
-        "INVALID_TITLE",
-        "Title must be 1–60 characters",
-      );
-    }
-    newTitle = sanitized;
-  }
-
-  if (hasExpires && !isValidExpiresDays(body.expiresDays)) {
-    return jsonError(
-      c,
-      400,
-      "INVALID_EXPIRES_DAYS",
-      "expiresDays must be 7, 30, 60, 90, or null",
-    );
-  }
-  const newExpiresDays = hasExpires
-    ? (body.expiresDays as number | null)
-    : undefined;
+  const result = parseShelfEdit(isJsonObject(parsed) ? parsed : {});
+  if (!result.ok) return jsonError(c, 400, result.code, result.message);
 
   const found = await findShelf(c.env.KV, userId, shelfId);
   if (!found) {
     return jsonError(c, 404, "SHELF_NOT_FOUND", "Public shelf not found");
   }
 
-  const { record, shelves, idx } = found;
-  const shelf = { ...shelves[idx] };
-  if (newTitle !== undefined) shelf.title = newTitle;
-  if (newExpiresDays !== undefined) {
-    shelf.expiresDays = newExpiresDays;
-    shelf.expiresAt = newExpiresDays
-      ? Date.now() + newExpiresDays * 86_400_000
-      : null;
+  const shelf = applyShelfEdit(found.shelves[found.idx], result.edit);
+  if (!(await saveEditedShelf(c.env.KV, userId, found, shelf))) {
+    return jsonError(
+      c,
+      409,
+      "PUBLIC_LINK_MISSING",
+      "This shelf's public link no longer exists; reset the link to get a new one",
+    );
   }
-
-  shelves[idx] = shelf;
-  await writePublicShelves(c.env.KV, userId, shelves);
-  await writePublicSnapshot(c.env.KV, userId, shelf, record.books);
 
   return c.json({ data: { shelf } });
 });
@@ -572,9 +643,8 @@ publicQueryRoutes.openapi(getPublicSnapshotRoute, async (c) => {
     c.env.KV,
     snapshot.userId,
   );
-  if (!isSnapshotLive(snapshot, shareToken, shelves)) {
-    return publicShelfNotFound(c);
-  }
+  const shelf = findLiveShelf(snapshot, shareToken, shelves);
+  if (!shelf) return publicShelfNotFound(c);
 
   // A deletion in progress hides the link before the sweep reaches it (#468). Sequential, no write.
   if ((await getAccountDeletingMark(c.env.KV, snapshot.userId)) !== null) {
@@ -592,7 +662,7 @@ publicQueryRoutes.openapi(getPublicSnapshotRoute, async (c) => {
       title: snapshot.title,
       // Read-side twin of the scrub for pre-whitelist snapshots; response transform only, no KV write.
       // Rationale: .claude/rules/backend.md → KV Key Patterns (public-shelf paragraph).
-      books: keepCurrentlySharedBooks(snapshot.books, record.books).map(
+      books: keepCurrentlySharedBooks(shelf, snapshot.books, record.books).map(
         (b) => ({
           ...b,
           coverUrl: sanitizeCoverUrl(b.coverUrl),

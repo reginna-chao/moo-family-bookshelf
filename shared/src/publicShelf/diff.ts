@@ -1,13 +1,23 @@
 /** The one definition of a diverged public-shelf field: debounced fire-and-forget writes (429 above all) can
  *  leave the input on a value the server never stored. Structural params, so no app type is imported. */
 
+import { isShelfExpired } from "./shelfList";
+
 /** The server-confirmed values a local edit is compared against. */
 export interface PublicShelfSnapshot {
   title: string;
   expiresDays: number | null;
 }
 
-/** Body of `PUT /api/user/:id/public-shelf/:shelfId`. */
+/** The two fields as the edit screen shows them. */
+export interface PublicShelfDraft extends PublicShelfSnapshot {
+  /** Fields sent by saves whose outcome is unknown. The server may hold those values, so these fields
+   *  are unsaved whatever the draft says, until a reply carries the shelf. */
+  unconfirmed?: PublicShelfUpdate;
+}
+
+/** The title / expiry difference to send, not the whole `PUT .../public-shelf/:shelfId` body — that is
+ *  `UpdatePublicShelfBody` (`api/publicShelfTypes.ts`), which adds the book selection. */
 export interface PublicShelfUpdate {
   title?: string;
   expiresDays?: number | null;
@@ -41,6 +51,22 @@ export function hasDivergentFields(
 ): boolean {
   if (!shelf) return false;
   return Object.keys(divergentFields(shelf, title, expiresDays)).length > 0;
+}
+
+/** The title / expiry saves still to send, or `null`: every field that differs from the stored shelf or
+ *  is unconfirmed, except an expired shelf's expiry, which waits for its reopen. */
+export function unsavedFields(
+  shelf: PublicShelfSnapshot & { expiresAt: number | null },
+  draft: PublicShelfDraft,
+  now: number,
+): PublicShelfUpdate | null {
+  const expired = isShelfExpired(shelf, now);
+  const days = expired ? shelf.expiresDays : draft.expiresDays;
+  const body = divergentFields(shelf, draft.title, days);
+  const { title, expiresDays } = draft.unconfirmed ?? {};
+  if (title !== undefined) body.title = draft.title;
+  if (expiresDays !== undefined && !expired) body.expiresDays = days;
+  return Object.keys(body).length > 0 ? body : null;
 }
 
 /**

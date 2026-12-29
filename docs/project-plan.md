@@ -712,7 +712,7 @@ jobs:
 ### Phase 6：個人公開書櫃分享（v1.2.0）✅ 已完成
 
 > 使用者可產生獨立網址，將個人開放書櫃對外公開分享。訪客無須登入即可瀏覽。
-> **資料模型採可擴充設計**：v1.2.0 每位使用者僅允許 1 組公開書櫃，未來（v1.3+）可在不更動 schema 與 API 形狀的前提下擴充至多組（規劃上限 3 組）。
+> **資料模型採可擴充設計**：v1.2.0 每位使用者僅允許 1 組公開書櫃，未來（v1.3+）可在不更動 schema 與 API 形狀的前提下擴充至多組（後來開放為最多 5 組）。
 > **發布日期**：2026-05-03（commit `c546277`）
 
 #### 核心功能
@@ -749,7 +749,7 @@ jobs:
 - [x] `user:{id}` 擴充 `publicSharing` 欄位（array 結構）（**後續變更**：書櫃清單已搬到獨立的 `publicshelves:{user_id}`，舊欄位僅作為未遷移使用者的讀取來源；現行設計見 [`docs/architecture.md`](./architecture.md)）：
   ```typescript
   publicSharing?: {
-    shelves: PublicShelf[];  // v1.2.0 強制 length <= 1
+    shelves: PublicShelf[];  // v1.2.0 強制 length <= 1，後續提升至 5
   };
   interface PublicShelf {
     shelfId: string;          // 內部識別（UUID），重設網址後仍維持
@@ -758,15 +758,15 @@ jobs:
     expiresDays: number | null;  // null = 永久
     createdAt: number;
     expiresAt: number | null;
-    selectionMode: "all-shared";  // v1.2.0 僅此模式；未來加 "explicit" 支援自選書籍
-    // bookIds?: string[];     // 預留：未來 "explicit" 模式啟用
+    selectionMode: "all-shared" | "explicit";  // v1.2.0 僅 "all-shared"；"explicit"（自選書籍）後續啟用
+    bookIds?: string[];       // 只有 "explicit" 才有
   }
   ```
 
 #### 設計考量
 
-- **書單來源**：v1.2.0 公開書櫃的書 = 個人書櫃中 `isShared === BoolFlag.TRUE` 的同一組書（`selectionMode: "all-shared"`）
-- **資料同步**：採快照模式，`PUT /api/user/:id/books` 時自動更新所有 active shelves 的 `public:{token}` 快照
+- **書單來源**：v1.2.0 公開書櫃的書 = 個人書櫃中 `isShared === BoolFlag.TRUE` 的同一組書（`selectionMode: "all-shared"`）；後續加上自選書籍（`"explicit"`），只能顯示其中已開放的書
+- **資料同步**：採快照模式，`PUT /api/user/:id/books` 時更新未過期書櫃的 `public:{token}` 快照（**後續變更**：快照已不在的不會重新產生，見 [`docs/architecture.md`](./architecture.md) →〈找不到就不重建〉）
 - **使用前提**：曾加入過家庭以完成書單同步即可（不要求目前處於家庭中），詳見 Q2 解讀 B
 - **share_token 格式**：UUID 32 碼（無連字號），高熵防猜測
 - **shelfId 與 shareToken 分離**：shelfId 為內部識別，shareToken 為對外連結；重設網址僅替換 shareToken，shelfId 不變
@@ -776,12 +776,14 @@ jobs:
 - **關閉公開分享**：刪除 `public:{token}` + 移除 user record 中的 shelf 元素
 - **PWA 路由**：v1.2.0 採混合路由（公開頁面 path-based `/public/:token`，其餘維持 hash routing）；全面遷移至 path-based 留待獨立 refactor
 
-#### 擴充路徑（v1.3+ 多組公開書櫃）
+#### 擴充路徑（多組公開書櫃）
 
-- 將 worker 常數 `MAX_PUBLIC_SHELVES` 由 1 提升至 3（或設定值）
-- UI 增加 list view 管理多組 shelves
+伺服器端已完成，現行規則見 [`docs/architecture.md`](./architecture.md) →〈個人公開書櫃 API〉：
+
+- worker 常數 `MAX_PUBLIC_SHELVES` 由 1 提升至 5，清單回應多 `maxShelves`
 - 啟用 `selectionMode: "explicit"` + `bookIds[]` 支援自選書籍
-- 既有 API 路由形狀無需變更
+- 既有 API 路由形狀沒有變更
+- UI 以 list view 管理多組 shelves
 
 ### Phase 7：v1.3.0 — 簡易修正 + 影響現有使用者的修正 + 開發者體驗 ✅ 已完成
 

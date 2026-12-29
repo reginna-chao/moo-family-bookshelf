@@ -5,7 +5,6 @@ import {
   hasMember,
   normalizeFamilyRecord,
   type UserBooksRecord,
-  type PublicShelf,
   type BookEntry,
   MAX_FAMILY_PREF_ENTRIES,
   MAX_FAMILY_PREF_BOOK_ID_LENGTH,
@@ -20,7 +19,7 @@ import { getPublicShelves } from "../kv/publicShelves";
 import { readNewBookDefault } from "../kv/newBookDefault";
 import { getVerifyRecord } from "../kv/verify";
 import {
-  writePublicSnapshot,
+  refreshPublicSnapshots,
   resolvePublicShelves,
 } from "../services/publicShelf";
 import { enforceCurrentSecret } from "../services/verification";
@@ -65,20 +64,6 @@ import {
   BOOK_TEXT_FIELD_LIMITS,
   exceedsBookFieldCap,
 } from "moo-family-bookshelf-shared/api/bookFieldLimits";
-
-/** Refresh the snapshot of every shelf in `shelves`, which must come from `resolvePublicShelves` (this
- *  module only READS `publicshelves:{userId}`). Rationale: .claude/rules/backend.md → KV Key Patterns. */
-async function updateAllPublicSnapshots(
-  kv: KVNamespace,
-  userId: string,
-  shelves: PublicShelf[],
-  books: BookEntry[],
-): Promise<void> {
-  if (shelves.length === 0) return;
-  await Promise.all(
-    shelves.map((shelf) => writePublicSnapshot(kv, userId, shelf, books)),
-  );
-}
 
 /** displayName for a books save: the family record's value when listed there (even "" = cleared), else
  *  the sanitized client value or "". See docs/architecture.md → 個人書單的寫入路徑. */
@@ -692,9 +677,9 @@ userRoutes.openapi(putUserBooksRoute, async (c) => {
 
   await putUserBooksRecord(c.env.KV, userId, record);
 
-  // Refresh the snapshots of the RESOLVED shelves (pointer key first), never of
-  // whatever shelf list this record happens to carry.
-  await updateAllPublicSnapshots(
+  // Refresh the snapshots of the RESOLVED shelves (pointer key first), never of whatever shelf list this
+  // record happens to carry; this module only READS that list. .claude/rules/backend.md → KV Key Patterns.
+  await refreshPublicSnapshots(
     c.env.KV,
     userId,
     publicShelves.shelves,
@@ -831,7 +816,7 @@ userRoutes.openapi(patchUserBooksRoute, async (c) => {
   await putUserBooksRecord(c.env.KV, userId, record);
 
   // Refresh the snapshots of the RESOLVED shelves (pointer key first).
-  await updateAllPublicSnapshots(
+  await refreshPublicSnapshots(
     c.env.KV,
     userId,
     publicShelves.shelves,

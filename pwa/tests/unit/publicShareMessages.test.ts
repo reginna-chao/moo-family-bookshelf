@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
+import { WriteTimeoutError } from "moo-family-bookshelf-shared/async/serialWriteQueue";
 import { ApiError } from "@/api/client";
 import {
   publicShelfErrorMessage,
   publicShelfSaveErrorMessage,
+  SHELF_NOT_FOUND_MESSAGE,
   UNSAVED_NOTICE,
   BLANK_TITLE_MESSAGE,
 } from "@/utils/publicShareMessages";
@@ -31,10 +33,15 @@ import {
 
 describe("publicShelfErrorMessage", () => {
   it.each([
-    ["INVALID_TITLE", "標題需為 1 至 60 個字"],
+    ["INVALID_TITLE", "書單名稱需為 1 至 60 個字"],
     ["INVALID_EXPIRES_DAYS", "過期時間選項無效，請重新選擇"],
-    ["MAX_SHELVES_REACHED", "已達公開書櫃數量上限"],
+    ["INVALID_BOOK_SELECTION", "這些書無法放進書單，請重新挑選"],
+    ["MAX_SHELVES_REACHED", "最多只能有 5 份書單"],
     ["SHELF_NOT_FOUND", "找不到這個公開書櫃，請重新開啟視窗"],
+    [
+      "PUBLIC_LINK_MISSING",
+      "這個連結目前打不開，暫時不能修改。請等一分鐘再試；還是不行的話，按「重設網址」換一個新連結。",
+    ],
     ["USER_NOT_FOUND", "請先同步個人書櫃，再啟用公開分享"],
     ["UNAUTHORIZED", "登入狀態已失效，請重新登入"],
     ["FORBIDDEN", "沒有權限操作這個公開書櫃"],
@@ -118,6 +125,13 @@ describe("publicShelfErrorMessage", () => {
     },
   );
 
+  // The write may have been stored, so no caller's 「…失敗」 wording may stand in for it.
+  it("never calls a write that got no reply a failure", () => {
+    expect(publicShelfErrorMessage(new WriteTimeoutError(), "關閉失敗")).toBe(
+      "不確定有沒有存成功，請重新開啟視窗確認。",
+    );
+  });
+
   it("never leaks the raw server English into the returned copy", () => {
     const message = publicShelfErrorMessage(
       new ApiError("KV_WRITE_FAILED", "internal server error"),
@@ -142,7 +156,24 @@ describe("publicShelfSaveErrorMessage", () => {
   it("states the divergence alongside the mapped reason", () => {
     expect(
       publicShelfSaveErrorMessage(new ApiError("INVALID_TITLE", "bad title")),
-    ).toBe("標題需為 1 至 60 個字（變更尚未儲存）");
+    ).toBe("書單名稱需為 1 至 60 個字（變更尚未儲存）");
+  });
+
+  // Copy that is a full sentence already says what to do; after a timeout, "not saved" may be untrue.
+  it.each([
+    {
+      name: "PUBLIC_LINK_MISSING",
+      error: new ApiError("PUBLIC_LINK_MISSING", "snapshot missing"),
+      expected:
+        "這個連結目前打不開，暫時不能修改。請等一分鐘再試；還是不行的話，按「重設網址」換一個新連結。",
+    },
+    {
+      name: "a write timeout",
+      error: new WriteTimeoutError(),
+      expected: "不確定有沒有存成功，請重新開啟視窗確認。",
+    },
+  ])("adds no suffix to the copy for $name", ({ error, expected }) => {
+    expect(publicShelfSaveErrorMessage(error)).toBe(expected);
   });
 
   it("states the divergence alongside the rate-limit countdown", () => {
@@ -182,6 +213,10 @@ describe("standalone notices", () => {
   });
 
   it("pins the client-side blank-title rejection wording", () => {
-    expect(BLANK_TITLE_MESSAGE).toBe("標題不可留白（變更尚未儲存）");
+    expect(BLANK_TITLE_MESSAGE).toBe("書單名稱不可留白（變更尚未儲存）");
+  });
+
+  it("pins the copy for a shelf deleted before its edit was sent", () => {
+    expect(SHELF_NOT_FOUND_MESSAGE).toBe("找不到這個公開書櫃，請重新開啟視窗");
   });
 });

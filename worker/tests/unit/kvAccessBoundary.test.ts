@@ -315,6 +315,7 @@ const DAL_MODULES: [string, Record<string, unknown>, string[]][] = [
       "putPublicShelves",
       "deletePublicShelves",
       "getPublicSnapshot",
+      "hasPublicSnapshot",
       "deletePublicSnapshot",
     ],
   ],

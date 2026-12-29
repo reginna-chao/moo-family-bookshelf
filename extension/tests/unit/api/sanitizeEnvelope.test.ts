@@ -45,6 +45,13 @@ import { BoolFlag, BorrowStatus } from "@/api/types";
  *    it to `""`; a NON-string `bookCoverUrl`, because the list path normalizes
  *    that field too (the single-object path leaves it alone); and two extra
  *    properties, which the 12-field rebuild must strip.
+ *  - `HOSTILE_SHELF_WITH_EXPIRY`: versus `HOSTILE_SHELF`, a matching
+ *    `expiresAt` / `expiresDays` pair, because `checkPublicShelfList` /
+ *    `checkPublicShelfResult` (`shared/src/api/publicShelfValidation.ts`) REJECT
+ *    a reply without one instead of degrading it; that reject path is pinned in
+ *    `publicShelfClient.test.ts`. `shelfId` / `shareToken` / `title` stay hostile
+ *    on purpose — the structural layer passes them through UNCHANGED, so the text
+ *    layer is still what blanks them.
  *  - `ISSUED_TOKEN` (the group fixtures' `authToken`) is a valid 64-char
  *    lowercase hex string, because the issued-credential layer
  *    (`shared/src/api/issuedCredentials.ts`) drops any other shape on
@@ -319,6 +326,13 @@ const HOSTILE_SHELF = {
   selectionMode: "all-shared",
 };
 
+/** `HOSTILE_SHELF` plus a matching expiry pair; every text field stays hostile.
+ *  See the header → "Fixture shapes". */
+const HOSTILE_SHELF_WITH_EXPIRY = {
+  ...HOSTILE_SHELF,
+  expiresAt: 1_702_592_000_000,
+};
+
 /** A path in the RESOLVED value and the value it must carry after sanitizing. */
 interface Expectation {
   path: string;
@@ -551,7 +565,7 @@ const WIRING_CASES: WiringCase[] = [
   },
   {
     name: "listPublicShelves",
-    data: { shelves: [HOSTILE_SHELF] },
+    data: { shelves: [HOSTILE_SHELF_WITH_EXPIRY] },
     invoke: (client) => client.listPublicShelves(USER_ID),
     expected: [
       { path: "shelves.0.shelfId", value: "" },
@@ -562,21 +576,21 @@ const WIRING_CASES: WiringCase[] = [
   },
   {
     name: "createPublicShelf",
-    data: { shelf: HOSTILE_SHELF },
+    data: { shelf: HOSTILE_SHELF_WITH_EXPIRY },
     invoke: (client) =>
       client.createPublicShelf(USER_ID, { title: "書櫃", expiresDays: 30 }),
     expected: SHELF_RESULT_EXPECTATIONS,
   },
   {
     name: "updatePublicShelf",
-    data: { shelf: HOSTILE_SHELF },
+    data: { shelf: HOSTILE_SHELF_WITH_EXPIRY },
     invoke: (client) =>
       client.updatePublicShelf(USER_ID, SHELF_ID, { title: "書櫃" }),
     expected: SHELF_RESULT_EXPECTATIONS,
   },
   {
     name: "resetPublicShelfToken",
-    data: { shelf: HOSTILE_SHELF },
+    data: { shelf: HOSTILE_SHELF_WITH_EXPIRY },
     invoke: (client) => client.resetPublicShelfToken(USER_ID, SHELF_ID),
     expected: SHELF_RESULT_EXPECTATIONS,
   },

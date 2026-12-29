@@ -21,6 +21,7 @@ import {
   type UserBooksRecord,
 } from "../../src/kv/schema";
 import { readAuthRecord } from "../../src/services/authRecord";
+import { writePublicSnapshot } from "../../src/services/publicShelf";
 import { mintAuthToken } from "../../src/services/authTokens";
 import { hashAuthToken } from "../../src/utils/crypto";
 
@@ -41,7 +42,7 @@ import { hashAuthToken } from "../../src/utils/crypto";
  * and `verify:` gone, `passedAgainstStaleVerifyRecord` refuses every retry with
  * `403`. Presented token last: a `code` account can only get a new code with a
  * token. `user:` before `publicshelves:`: an empty pointer is what keeps a leftover
- * legacy `publicSharing` from reviving a revoked link on the next `PUT /books`.
+ * legacy `publicSharing` from reviving a revoked link whose snapshot was left behind.
  * Mark before `auth:`: with `auth:` gone this token's refresh is in the TTL gap,
  * and only the mark stops it minting a new token, which would leave this one off
  * the list and refuse the owner's retry with `401`. A failed mark put is fail-open,
@@ -70,6 +71,13 @@ import { hashAuthToken } from "../../src/utils/crypto";
  * "the deleting mark stands" is what a client meets after a failed attempt. "the mark
  * expired" deletes the key by hand, since the mock never expires one, and pins the
  * state a Worker with no cron reaches 24 hours later: the #462 refusals still hold.
+ *
+ * A LEFTOVER SNAPSHOT. The revoked legacy link's snapshot is seeded as if its
+ * delete had failed. A books save never creates a missing snapshot, so with the
+ * snapshot gone the link stays dead whatever the stage order does, and the cases
+ * about `user:` before `publicshelves:` would prove nothing. The "no pointer" case is
+ * their positive companion: it shows the same link readable in the state the order
+ * rules out. The leftover itself is never reclaimed (no list names it), only refused.
  *
  * A write in flight landing after the deletion is pinned in
  * `userDeleteConcurrentWrites.test.ts`, the mark's retry behaviour in
@@ -881,7 +889,7 @@ describe("PUT /books between a failed deletion and its retry", () => {
     expect(await retry.json()).toEqual(ACCOUNT_DELETED_BODY);
   });
 
-  it("rebuilds the snapshot once the mark expired, and the retry clears it again", async () => {
+  it("saves the books but never rebuilds the deleted snapshot once the mark expired, and the retry finishes", async () => {
     const { token, keys, shelf, secret } = await seedAccount("none");
     failFirstWriteTo(kv, "delete", keys.user);
     expect((await deleteAccount(token, secret)).status).toBe(500);
@@ -890,9 +898,12 @@ describe("PUT /books between a failed deletion and its retry", () => {
 
     await dataOf(await saveBooks(token), 200);
 
-    expect(await kv.get(keys.snapshot)).not.toBeNull();
+    // The shelf is still listed, so only the never-rebuild rule keeps the link dead.
+    expect(await kv.get(keys.pointer)).toContain(shelf.shareToken);
+    expect(await kv.get(keys.user)).not.toBeNull();
+    expect(await kv.get(keys.snapshot)).toBeNull();
     const reader = await call("GET", `/api/public/${shelf.shareToken}`);
-    expect(reader.status).toBe(200);
+    expect(reader.status).toBe(404);
 
     expect((await deleteAccount(token, secret)).status).toBe(200);
 
@@ -902,7 +913,8 @@ describe("PUT /books between a failed deletion and its retry", () => {
     expect(gone.status).toBe(404);
   });
 
-  /** An account whose `publicshelves:` says "no shelves" while `user:` still holds a revoked legacy shelf. */
+  /** An account whose `publicshelves:` says "no shelves" while `user:` still holds a revoked legacy shelf
+   *  and the link's snapshot was left behind. See the header → "A LEFTOVER SNAPSHOT". */
   async function seedRevokedLegacyShelf(): Promise<string> {
     const family = await dataOf(
       await call("POST", "/api/family", undefined, { userId: USER }),
@@ -927,16 +939,33 @@ describe("PUT /books between a failed deletion and its retry", () => {
     };
     await kv.put(kvKeys.user(USER), JSON.stringify(record));
     await kv.put(kvKeys.publicShelves(USER), JSON.stringify({ shelves: [] }));
+    await writePublicSnapshot(kv, USER, shelf, [BOOK]);
     return family.authToken;
   }
 
-  it("rebuilds the legacy shelf's snapshot when no pointer exists (the state the order rules out)", async () => {
+  function readRevokedLink(): Promise<Response> {
+    return call("GET", `/api/public/${REVOKED_TOKEN}`);
+  }
+
+  it("would serve the revoked legacy link if no pointer existed (the state the order rules out)", async () => {
     const token = await seedRevokedLegacyShelf();
+    expect((await readRevokedLink()).status).toBe(404);
     await kv.delete(kvKeys.publicShelves(USER));
 
     await dataOf(await saveBooks(token), 200);
 
-    expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).not.toBeNull();
+    expect((await readRevokedLink()).status).toBe(200);
+  });
+
+  it("does not rebuild the revoked legacy link even with no pointer once its snapshot is gone", async () => {
+    const token = await seedRevokedLegacyShelf();
+    await kv.delete(kvKeys.publicShelves(USER));
+    await kv.delete(kvKeys.publicShelf(REVOKED_TOKEN));
+
+    await dataOf(await saveBooks(token), 200);
+
+    expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBeNull();
+    expect((await readRevokedLink()).status).toBe(404);
   });
 
   it.each([
@@ -951,7 +980,7 @@ describe("PUT /books between a failed deletion and its retry", () => {
 
       expect((await saveBooks(token)).status).toBe(401);
 
-      expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBeNull();
+      expect((await readRevokedLink()).status).toBe(404);
       expect(await kv.get(kvKeys.user(USER))).toBeNull();
       expect(await kv.get(kvKeys.publicShelves(USER))).toBeNull();
     },
@@ -968,12 +997,15 @@ describe("PUT /books between a failed deletion and its retry", () => {
       expect((await deleteAccount(token)).status).toBe(500);
       await expireDeletingMark();
 
+      const leftover = await kv.get(kvKeys.publicShelf(REVOKED_TOKEN));
+
       await dataOf(await saveBooks(token), 200);
 
-      expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBeNull();
+      expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBe(leftover);
+      expect((await readRevokedLink()).status).toBe(404);
 
       expect((await deleteAccount(token)).status).toBe(200);
-      expect(await kv.get(kvKeys.publicShelf(REVOKED_TOKEN))).toBeNull();
+      expect((await readRevokedLink()).status).toBe(404);
       expect(await kv.get(kvKeys.user(USER))).toBeNull();
       expect(await kv.get(kvKeys.publicShelves(USER))).toBeNull();
     },

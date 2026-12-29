@@ -11,8 +11,6 @@ import {
   sanitizeMemberText,
   sanitizeOtpInfoText,
   sanitizePersonalBooksText,
-  sanitizePublicShelfListText,
-  sanitizePublicShelfResultText,
 } from "moo-family-bookshelf-shared/api/entityText";
 import { fetchVersion } from "moo-family-bookshelf-shared/api/versionFetch";
 import { accountSettingsApi } from "moo-family-bookshelf-shared/api/accountSettings";
@@ -37,7 +35,6 @@ import type {
   MemberSettingsPayload,
   OtpInfo,
   PersonalBooks,
-  PublicShelf,
   SetVerifyBody,
   UnkickResult,
   VerifyInfo,
@@ -45,7 +42,12 @@ import type {
 } from "./types";
 import { ApiError, type BoolFlag, type BorrowStatus } from "./types";
 import type { FamilyRemovedInfo, ReauthInfo } from "./auth-refresh";
+import type {
+  CreatePublicShelfBody,
+  UpdatePublicShelfBody,
+} from "moo-family-bookshelf-shared/api/types";
 import { borrowRequestApi } from "./borrowRequestApi";
+import { publicShelfApi } from "./publicShelfApi";
 import { ApiTransport } from "./transport";
 import {
   sanitizeFamilyMember,
@@ -531,50 +533,42 @@ export class ApiClient {
     return `${origin}/public/${shareToken}`;
   }
 
-  async listPublicShelves(userId: string): Promise<{ shelves: PublicShelf[] }> {
-    const res = await this.get<{ shelves: PublicShelf[] }>(
-      `/api/user/${userId}/public-shelf`,
-    );
-    return sanitizeRecord(this.unwrap(res), sanitizePublicShelfListText);
+  /** The requests themselves live in `./publicShelfApi`; the methods below keep their names. */
+  private readonly publicShelf = publicShelfApi(
+    {
+      get: <T>(path: string) => this.get<T>(path),
+      post: <T>(path: string, body?: unknown) => this.post<T>(path, body),
+      put: <T>(path: string, body?: unknown) => this.put<T>(path, body),
+      del: <T>(path: string) => this.del<T>(path),
+    },
+    {
+      unwrap: (res) => this.unwrap(res),
+      unwrapVoid: (res) => this.unwrapVoid(res),
+    },
+  );
+
+  listPublicShelves(userId: string) {
+    return this.publicShelf.list(userId);
   }
 
-  async createPublicShelf(
-    userId: string,
-    body: { title: string; expiresDays: number | null },
-  ): Promise<{ shelf: PublicShelf }> {
-    const res = await this.post<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf`,
-      body,
-    );
-    return sanitizeRecord(this.unwrap(res), sanitizePublicShelfResultText);
+  createPublicShelf(userId: string, body: CreatePublicShelfBody) {
+    return this.publicShelf.create(userId, body);
   }
 
-  async updatePublicShelf(
-    userId: string,
-    shelfId: string,
-    body: { title?: string; expiresDays?: number | null },
-  ): Promise<{ shelf: PublicShelf }> {
-    const res = await this.put<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf/${shelfId}`,
-      body,
-    );
-    return sanitizeRecord(this.unwrap(res), sanitizePublicShelfResultText);
-  }
-
-  async resetPublicShelfToken(
+  updatePublicShelf(
     userId: string,
     shelfId: string,
-  ): Promise<{ shelf: PublicShelf }> {
-    const res = await this.post<{ shelf: PublicShelf }>(
-      `/api/user/${userId}/public-shelf/${shelfId}/reset-token`,
-    );
-    return sanitizeRecord(this.unwrap(res), sanitizePublicShelfResultText);
+    body: UpdatePublicShelfBody,
+  ) {
+    return this.publicShelf.update(userId, shelfId, body);
   }
 
-  /** Revoke a public shelf; throws `ApiError` on refusal, and the caller MUST NOT then report the link
-   *  closed (the snapshot stays readable until this succeeds). */
-  async deletePublicShelf(userId: string, shelfId: string): Promise<void> {
-    const res = await this.del(`/api/user/${userId}/public-shelf/${shelfId}`);
-    this.unwrapVoid(res);
+  resetPublicShelfToken(userId: string, shelfId: string) {
+    return this.publicShelf.resetToken(userId, shelfId);
+  }
+
+  /** Throws on refusal: the caller MUST NOT then report the link closed (`./publicShelfApi`). */
+  deletePublicShelf(userId: string, shelfId: string) {
+    return this.publicShelf.remove(userId, shelfId);
   }
 }

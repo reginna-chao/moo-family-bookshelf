@@ -290,7 +290,8 @@ export interface BookEntry {
   seriesOrder?: number;
 }
 
-export type SelectionMode = "all-shared";
+/** `all-shared` = every shared book; `explicit` = the shared ones among `bookIds`. */
+export type SelectionMode = "all-shared" | "explicit";
 
 export interface PublicShelf {
   shelfId: string;
@@ -300,7 +301,14 @@ export interface PublicShelf {
   createdAt: number;
   expiresAt: number | null;
   selectionMode: SelectionMode;
+  /** Only on an `explicit` shelf; never written on an `all-shared` one. */
+  bookIds?: string[];
 }
+
+/** Which books a shelf shows, as sent on create and update. */
+export type PublicShelfSelection =
+  | { selectionMode: "all-shared" }
+  | { selectionMode: "explicit"; bookIds: string[] };
 
 /**
  * `publicshelves:{userId}` — the single source of truth for a user's public
@@ -333,7 +341,8 @@ export interface PublicShelfSnapshot {
   expiresAt: number | null;
 }
 
-export const MAX_PUBLIC_SHELVES = 1;
+/** Shelves per account, expired ones included. */
+export const MAX_PUBLIC_SHELVES = 5;
 
 export interface UserBooksRecord {
   schemaVersion: number;

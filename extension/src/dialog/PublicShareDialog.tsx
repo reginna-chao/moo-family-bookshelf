@@ -1,10 +1,7 @@
-import { useState, useEffect, useRef, type RefObject } from "react";
-import { X, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { ApiClient } from "../api/client";
-import { useIsMobile } from "../hooks/useIsMobile";
-import { useTimedFlag } from "../hooks/useTimedFlag";
-import { usePublicShelfActions } from "./usePublicShelfActions";
-import { UNSAVED_NOTICE } from "./publicShareMessages";
+import { PublicShareScreens } from "./PublicShareScreens";
+import { usePublicShelfList } from "./usePublicShelfList";
 
 export interface PublicShareDialogProps {
   userId: string;
@@ -14,14 +11,6 @@ export interface PublicShareDialogProps {
   pwaOrigin?: string;
   onClose: () => void;
 }
-
-const EXPIRES_OPTIONS: Array<{ label: string; value: number | null }> = [
-  { label: "7 天", value: 7 },
-  { label: "30 天", value: 30 },
-  { label: "60 天", value: 60 },
-  { label: "90 天", value: 90 },
-  { label: "永久", value: null },
-];
 
 /** Focusable descendants, in DOM order, that Tab can reach. */
 const FOCUSABLE_SELECTOR = [
@@ -46,7 +35,7 @@ function useEscapeToClose(onClose: () => void): void {
   }, [onClose]);
 }
 
-/** Wraps Tab / Shift+Tab inside the modal: `aria-modal="true"` only hints assistive tech, so the
+/** Keeps Tab / Shift+Tab inside the modal: `aria-modal="true"` only hints assistive tech, so the
  *  keyboard would otherwise walk the shelf controls behind the overlay. */
 function useFocusTrap(containerRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -59,21 +48,30 @@ function useFocusTrap(containerRef: RefObject<HTMLElement | null>): void {
       );
       if (items.length === 0) return;
       const root = container.getRootNode() as Document | ShadowRoot;
+      // ReauthModal opens over this window and is not part of it.
+      const modals = root.querySelectorAll('[aria-modal="true"]');
+      if (modals[modals.length - 1] !== container) return;
+      const ahead = e.shiftKey
+        ? Node.DOCUMENT_POSITION_PRECEDING
+        : Node.DOCUMENT_POSITION_FOLLOWING;
       const active = root.activeElement;
-      // Focus starts on the container itself (tabIndex=-1), i.e. outside items:
-      // Shift+Tab from there must wrap to the last item, not escape the modal.
-      const focusIsInside = items.some((el) => el === active);
-      const atEdge = e.shiftKey
-        ? active === items[0] || !focusIsInside
-        : active === items[items.length - 1];
-      if (!atEdge) return;
+      // The container and a screen's title (tabIndex=-1) are inside without being items.
+      const isInside = active !== null && container.contains(active);
+      if (
+        isInside &&
+        items.some((el) => active.compareDocumentPosition(el) & ahead)
+      ) {
+        return;
+      }
       e.preventDefault();
       const target = e.shiftKey ? items[items.length - 1] : items[0];
       target.focus();
     };
-    container.addEventListener("keydown", handler);
+    // On window: a focused button that gets disabled or removed drops the focus to <body>, outside the
+    // container. In the capture phase, so the page cannot stop the event first.
+    window.addEventListener("keydown", handler, true);
     return () => {
-      container.removeEventListener("keydown", handler);
+      window.removeEventListener("keydown", handler, true);
     };
   }, [containerRef]);
 }
@@ -85,25 +83,7 @@ export function PublicShareDialog({
   pwaOrigin,
   onClose,
 }: PublicShareDialogProps) {
-  const {
-    viewState,
-    shelf,
-    title,
-    expiresDays,
-    errorMsg,
-    saving,
-    hasUnsavedChanges,
-    setTitle,
-    setExpiresDays,
-    handleCreate,
-    handleTitleChange,
-    handleExpiresDaysChange,
-    handleResetToken,
-    handleDelete,
-    handleRetrySave,
-  } = usePublicShelfActions({ userId, apiClient, defaultDisplayName });
-  const [copied, markCopied] = useTimedFlag(2000);
-  const [confirm, setConfirm] = useState<"reset" | "delete" | null>(null);
+  const list = usePublicShelfList({ userId, apiClient });
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEscapeToClose(onClose);
@@ -123,23 +103,11 @@ export function PublicShareDialog({
     };
   }, []);
 
-  /** Dismiss the confirm box first, then run the action it was guarding. */
-  const handleConfirmAction = () => {
-    const action = confirm === "reset" ? handleResetToken : handleDelete;
-    setConfirm(null);
-    void action();
+  const handleRetry = () => {
+    // The pressed button goes away while loading; keep the focus inside the modal.
+    dialogRef.current?.focus();
+    list.reload();
   };
-
-  const handleCopy = async () => {
-    if (!shelf) return;
-    const url = apiClient.getPublicShelfUrl(shelf.shareToken, pwaOrigin);
-    await navigator.clipboard.writeText(url);
-    markCopied();
-  };
-
-  const publicUrl = shelf
-    ? apiClient.getPublicShelfUrl(shelf.shareToken, pwaOrigin)
-    : "";
 
   return (
     <div className="moo-public-share__overlay" onClick={onClose}>
@@ -152,262 +120,14 @@ export function PublicShareDialog({
         className="moo-public-share"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="moo-public-share__header">
-          <h3 className="moo-public-share__title">公開書櫃分享</h3>
-          <button
-            type="button"
-            aria-label="關閉"
-            onClick={onClose}
-            className="moo-button moo-button--ghost-icon moo-public-share__icon-btn"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* A failed title / expiry write leaves the field diverged from the
-            server, so the notice stays until a retry reconciles it. */}
-        {(errorMsg || hasUnsavedChanges) && (
-          <div role="alert" className="moo-public-share__error">
-            {errorMsg || UNSAVED_NOTICE}
-            {hasUnsavedChanges && (
-              <>
-                {" "}
-                <button
-                  type="button"
-                  onClick={() => void handleRetrySave()}
-                  disabled={saving}
-                  className="moo-button moo-button--ghost moo-button--sm"
-                >
-                  重試儲存
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {viewState === "loading" && (
-          <p className="moo-public-share__muted">載入中...</p>
-        )}
-
-        {viewState === "empty" && (
-          <CreateForm
-            title={title}
-            expiresDays={expiresDays}
-            saving={saving}
-            onTitleChange={setTitle}
-            onExpiresDaysChange={setExpiresDays}
-            onCreate={handleCreate}
-          />
-        )}
-
-        {viewState === "active" && shelf && (
-          <ActiveShelf
-            title={title}
-            expiresDays={expiresDays}
-            publicUrl={publicUrl}
-            copied={copied}
-            saving={saving}
-            confirm={confirm}
-            onTitleChange={handleTitleChange}
-            onExpiresDaysChange={handleExpiresDaysChange}
-            onCopy={handleCopy}
-            onResetToken={() => setConfirm("reset")}
-            onDelete={() => setConfirm("delete")}
-            onConfirmAction={handleConfirmAction}
-            onCancelConfirm={() => setConfirm(null)}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Sub-components ────────────────────────────────────────────
-
-/** Shared input chrome; adds the 32px-height mobile modifier when applicable. */
-function useInputClass(): string {
-  const isMobile = useIsMobile();
-  return isMobile
-    ? "moo-form-input moo-public-share__input moo-public-share__input--mobile"
-    : "moo-form-input moo-public-share__input";
-}
-
-interface CreateFormProps {
-  title: string;
-  expiresDays: number | null;
-  saving: boolean;
-  onTitleChange: (v: string) => void;
-  onExpiresDaysChange: (v: number | null) => void;
-  onCreate: () => void;
-}
-
-function CreateForm({
-  title,
-  expiresDays,
-  saving,
-  onTitleChange,
-  onExpiresDaysChange,
-  onCreate,
-}: CreateFormProps) {
-  const inputClass = useInputClass();
-  return (
-    <div className="moo-public-share__form">
-      <label className="moo-public-share__field">
-        標題
-        <input
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          maxLength={60}
-          className={inputClass}
+        <PublicShareScreens
+          list={list}
+          defaultDisplayName={defaultDisplayName}
+          linkFor={(token) => apiClient.getPublicShelfUrl(token, pwaOrigin)}
+          onRetry={handleRetry}
+          onClose={onClose}
         />
-      </label>
-      <ExpiresSelect value={expiresDays} onChange={onExpiresDaysChange} />
-      <button
-        onClick={onCreate}
-        disabled={saving || !title.trim()}
-        className="moo-button moo-button--sm moo-public-share__primary-btn"
-      >
-        {saving ? "建立中..." : "啟用公開書櫃"}
-      </button>
-    </div>
-  );
-}
-
-interface ActiveShelfProps {
-  title: string;
-  expiresDays: number | null;
-  publicUrl: string;
-  copied: boolean;
-  saving: boolean;
-  confirm: "reset" | "delete" | null;
-  onTitleChange: (v: string) => void;
-  onExpiresDaysChange: (v: number | null) => void;
-  onCopy: () => void;
-  onResetToken: () => void;
-  onDelete: () => void;
-  onConfirmAction: () => void;
-  onCancelConfirm: () => void;
-}
-
-function ActiveShelf({
-  title,
-  expiresDays,
-  publicUrl,
-  copied,
-  saving,
-  confirm,
-  onTitleChange,
-  onExpiresDaysChange,
-  onCopy,
-  onResetToken,
-  onDelete,
-  onConfirmAction,
-  onCancelConfirm,
-}: ActiveShelfProps) {
-  const inputClass = useInputClass();
-  return (
-    <div className="moo-public-share__form">
-      <label className="moo-public-share__field">
-        標題
-        <input
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          maxLength={60}
-          className={inputClass}
-        />
-      </label>
-      <ExpiresSelect value={expiresDays} onChange={onExpiresDaysChange} />
-      <div>
-        <p className="moo-public-share__link-label">公開連結</p>
-        <div className="moo-public-share__url-row">
-          <input
-            value={publicUrl}
-            readOnly
-            className={`${inputClass} moo-public-share__url-input`}
-          />
-          <button
-            onClick={onCopy}
-            className="moo-button moo-button--ghost-icon moo-public-share__icon-btn"
-            title="複製連結"
-          >
-            <Copy size={14} />
-          </button>
-        </div>
-        {copied && <span className="moo-public-share__copied">已複製</span>}
       </div>
-      <div className="moo-public-share__actions">
-        <button
-          onClick={onResetToken}
-          disabled={saving}
-          className="moo-button moo-button--ghost moo-button--sm moo-public-share__secondary-btn"
-        >
-          <RefreshCw size={12} /> 重設網址
-        </button>
-        <button
-          onClick={onDelete}
-          disabled={saving}
-          className="moo-button moo-button--outline-danger moo-button--sm moo-public-share__danger-btn"
-        >
-          <Trash2 size={12} /> 關閉公開分享
-        </button>
-      </div>
-      {confirm && (
-        <div className="moo-public-share__confirm">
-          <p className="moo-public-share__confirm-text">
-            {confirm === "reset"
-              ? "重設網址後，舊連結將立即失效。確定繼續？"
-              : "確定關閉公開分享？公開連結將立即失效。"}
-          </p>
-          <div className="moo-public-share__confirm-row">
-            <button
-              onClick={onConfirmAction}
-              className="moo-button moo-button--sm moo-public-share__primary-btn"
-            >
-              確定
-            </button>
-            <button
-              onClick={onCancelConfirm}
-              className="moo-button moo-button--ghost moo-button--sm moo-public-share__secondary-btn"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
     </div>
-  );
-}
-
-function ExpiresSelect({
-  value,
-  onChange,
-}: {
-  value: number | null;
-  onChange: (v: number | null) => void;
-}) {
-  const isMobile = useIsMobile();
-  const className = isMobile
-    ? "moo-form-input moo-form-input--select moo-public-share__input moo-public-share__select moo-public-share__select--mobile"
-    : "moo-form-input moo-form-input--select moo-public-share__input moo-public-share__select";
-  return (
-    <label className="moo-public-share__field">
-      過期時間
-      <select
-        value={value === null ? "null" : String(value)}
-        onChange={(e) =>
-          onChange(e.target.value === "null" ? null : Number(e.target.value))
-        }
-        className={className}
-      >
-        {EXPIRES_OPTIONS.map((opt) => (
-          <option
-            key={String(opt.value)}
-            value={opt.value === null ? "null" : String(opt.value)}
-          >
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }

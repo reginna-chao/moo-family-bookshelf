@@ -3,8 +3,14 @@ import {
   divergentFields,
   hasDivergentFields,
   reconcileTitle,
+  unsavedFields,
 } from "moo-family-bookshelf-shared/publicShelf/diff";
-import type { PublicShelf } from "@/api/client";
+import {
+  PendingEdits,
+  isDefiniteRefusal,
+} from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
+import { WriteTimeoutError } from "moo-family-bookshelf-shared/async/serialWriteQueue";
+import { ApiError, type PublicShelf } from "@/api/client";
 
 /**
  * The module lives in `shared/` so the Extension and the PWA cannot drift on
@@ -148,6 +154,158 @@ describe("hasDivergentFields", () => {
     },
   ])("is $expected when $name", ({ shelf, title, expiresDays, expected }) => {
     expect(hasDivergentFields(shelf, title, expiresDays)).toBe(expected);
+  });
+});
+
+/** The expiry of an expired shelf is only a draft: it is sent by 重新開放, never by a save. */
+describe("unsavedFields", () => {
+  const NOW = 1000;
+  const live = { title: "書櫃", expiresDays: 30, expiresAt: NOW + 1 };
+  const expired = { ...live, expiresAt: NOW };
+  const permanent = { ...live, expiresDays: null, expiresAt: null };
+
+  it.each([
+    {
+      name: "a live shelf, nothing changed",
+      shelf: live,
+      draft: {},
+      expected: null,
+    },
+    {
+      name: "a live shelf, both changed",
+      shelf: live,
+      draft: { title: "新", expiresDays: 7 },
+      expected: { title: "新", expiresDays: 7 },
+    },
+    {
+      name: "a live shelf, only whitespace added",
+      shelf: live,
+      draft: { title: " 書櫃 " },
+      expected: null,
+    },
+    {
+      name: "a permanent shelf given an expiry",
+      shelf: permanent,
+      draft: { expiresDays: 7 },
+      expected: { expiresDays: 7 },
+    },
+    {
+      name: "an expired shelf, only the expiry changed",
+      shelf: expired,
+      draft: { expiresDays: 7 },
+      expected: null,
+    },
+    {
+      name: "an expired shelf, both changed",
+      shelf: expired,
+      draft: { title: "新", expiresDays: 7 },
+      expected: { title: "新" },
+    },
+    {
+      name: "a live shelf back on its stored expiry after an unconfirmed 永久",
+      shelf: live,
+      draft: { unconfirmed: { expiresDays: null } },
+      expected: { expiresDays: 30 },
+    },
+    {
+      name: "a live shelf back on its stored title after an unconfirmed one",
+      shelf: live,
+      draft: { unconfirmed: { title: "新" } },
+      expected: { title: "書櫃" },
+    },
+    {
+      name: "an expired shelf, both unconfirmed",
+      shelf: expired,
+      draft: { unconfirmed: { title: "新", expiresDays: 7 } },
+      expected: { title: "書櫃" },
+    },
+  ])("is $expected for $name", ({ shelf, draft, expected }) => {
+    const { title, expiresDays } = shelf;
+
+    expect(unsavedFields(shelf, { title, expiresDays, ...draft }, NOW)).toEqual(
+      expected,
+    );
+  });
+});
+
+describe("PendingEdits.unsent", () => {
+  const NOW = 1000;
+  const stored = { title: "書櫃", expiresDays: 30, expiresAt: NOW + 1 };
+  const lostBoth = { title: "新", expiresDays: null };
+
+  it.each([
+    {
+      name: "both stored values, when the write on its way carries neither",
+      onTheWay: {},
+      expected: { title: "書櫃", expiresDays: 30 },
+    },
+    {
+      name: "only the expiry, when that title is on its way",
+      onTheWay: { title: "書櫃" },
+      expected: { expiresDays: 30 },
+    },
+    {
+      name: "only the title, when that expiry is on its way",
+      onTheWay: { expiresDays: 30 },
+      expected: { title: "書櫃" },
+    },
+    {
+      name: "both, when other values are on their way",
+      onTheWay: { title: "更新", expiresDays: 7 },
+      expected: { title: "書櫃", expiresDays: 30 },
+    },
+  ])("is $name, after both were lost", ({ onTheWay, expected }) => {
+    const pending = new PendingEdits();
+    void pending.track(onTheWay, new Promise(() => undefined));
+    const { title, expiresDays } = stored;
+
+    expect(
+      pending.unsent(
+        stored,
+        { title, expiresDays, unconfirmed: lostBoth },
+        NOW,
+      ),
+    ).toEqual(expected);
+  });
+});
+
+/** Only a certain refusal may be read as "nothing was stored"; every other failure stays in doubt. */
+describe("isDefiniteRefusal", () => {
+  it.each([
+    "INVALID_USER_ID",
+    "INVALID_SHELF_ID",
+    "INVALID_JSON",
+    "INVALID_PAYLOAD",
+    "INVALID_TITLE",
+    "INVALID_EXPIRES_DAYS",
+    "INVALID_BOOK_SELECTION",
+    "UNAUTHORIZED",
+    "ACCOUNT_DELETED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "SHELF_NOT_FOUND",
+    "PUBLIC_LINK_MISSING",
+    "PAYLOAD_TOO_LARGE",
+    "RATE_LIMITED",
+    "AUTH_REFRESH_RATE_LIMITED",
+  ])("is true for %s", (code) => {
+    expect(isDefiniteRefusal(new ApiError(code, "refused"))).toBe(true);
+  });
+
+  it.each([
+    { name: "a write timeout", error: new WriteTimeoutError() },
+    { name: "a plain Error", error: new Error("RATE_LIMITED") },
+    { name: "a code on something else", error: { code: "RATE_LIMITED" } },
+    ...[
+      "NETWORK_ERROR",
+      "EMPTY_RESPONSE",
+      "INVALID_RESPONSE",
+      "INTERNAL_ERROR",
+      "UNKNOWN_ERROR",
+      "A_CODE_NOBODY_LISTED",
+    ].map((code) => ({ name: code, error: new ApiError(code, "refused") })),
+  ])("is false for $name", ({ error }) => {
+    expect(isDefiniteRefusal(error)).toBe(false);
   });
 });
 
