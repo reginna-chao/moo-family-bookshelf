@@ -1,6 +1,7 @@
 /** Per-entity text sanitizers the two API clients call; structural generic params (no app types),
  *  optionals via conditional spread. Why: docs/architecture.md → 伺服器回傳資料的檢查. */
 
+import { sanitizeBookText, type BookTextFields } from "./bookText";
 import {
   safeText,
   safeNullableText,
@@ -8,27 +9,7 @@ import {
   sanitizeList,
 } from "./safeText";
 
-export interface BookTextFields {
-  bookId: string;
-  title: string;
-  author: string;
-  isbn: string;
-  readmooUrl: string;
-  category: string;
-}
-
-/** `coverUrl` is excluded on purpose — see docs/architecture.md → 伺服器回傳資料的檢查. */
-export function sanitizeBookText<T extends BookTextFields>(book: T): T {
-  return {
-    ...book,
-    bookId: safeText(book.bookId),
-    title: safeText(book.title),
-    author: safeText(book.author),
-    isbn: safeText(book.isbn),
-    readmooUrl: safeText(book.readmooUrl),
-    category: safeText(book.category),
-  };
-}
+export { sanitizeBookText, type BookTextFields };
 
 export interface MemberTextFields {
   userId: string;

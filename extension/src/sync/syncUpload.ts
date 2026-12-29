@@ -16,6 +16,8 @@ import {
   expectedLastUpdatedOf,
   landedLastUpdatedOf,
 } from "moo-family-bookshelf-shared/personal/fullPutConflict";
+import { dropSeriesIfTooLarge } from "moo-family-bookshelf-shared/personal/seriesBodyFit";
+import { applyBookSeries } from "./applyBookSeries";
 import { autoShareContextFor, autoShareNewBooks } from "./autoShare";
 import { fitScrapeToFieldCaps, warnFieldCapFit } from "./fieldCaps";
 import { mergeBooks } from "./mergeBooks";
@@ -88,7 +90,7 @@ export async function fetchSavedBooksForSync(
   return saved;
 }
 
-/** Merge, id-change resolution, pruning, auto-share and the upload record for one read. Writes nothing. */
+/** Merge, id-change resolution, pruning, auto-share, series and the upload record for one read. Writes nothing. */
 function buildSyncUpload(
   ctx: SyncUploadContext,
   saved: LoadSavedResult,
@@ -114,19 +116,20 @@ function buildSyncUpload(
     plan.books,
     shareCtx,
   );
-  const record = {
+  // The size check comes last, on the exact record sent; the screen then shows that same list.
+  const record = dropSeriesIfTooLarge({
     ...saved.raw,
     schemaVersion: PERSONAL_BOOKS_SCHEMA_VERSION,
     userId: ctx.userId,
     displayName: ctx.displayName,
-    books,
+    books: applyBookSeries(books, ctx.scrape.series),
     lastUpdated: new Date().toISOString(),
     // Undefined is dropped by JSON.stringify, so no precondition is sent.
     expectedLastUpdated: expectedLastUpdatedOf(saved.raw),
-  };
+  });
   return {
     record,
-    books,
+    books: record.books,
     renamedBooks: plan.renamedBooks,
     removedBooks: plan.removedBooks,
     removedCount: plan.removedCount,

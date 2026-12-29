@@ -59,6 +59,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
  * A saved book NOT scraped this sync still sends its stored, possibly pre-cap
  * title, so `dropResolvedLegacyBooks` never resolves a legacy entry whose
  * title is over the cap at all — at sync or at load.
+ *
+ * Series: after the sharing step, every book Readmoo lists in a series gets it,
+ * scraped or not (`sync/applyBookSeries.ts`), and the finished record of EACH
+ * attempt goes through `dropSeriesIfTooLarge`, so a list that would only pass
+ * the server's 2 MB cap without the series is sent without it. Neither step may
+ * change a share flag, the archived flag or the book set.
  */
 
 // Only the DOM scraper is replaced; merge, breaker, id-change resolution and
@@ -80,7 +86,9 @@ import {
 import {
   BOOK_AUTHOR_MAX_LENGTH,
   BOOK_TITLE_MAX_LENGTH,
+  BOOKS_PUT_MAX_BYTES,
 } from "moo-family-bookshelf-shared/api/bookFieldLimits";
+import type { BookSeries } from "moo-family-bookshelf-shared/api/bookSeries";
 import {
   scrapeLibrary,
   scrapeArchivedBooks,
@@ -94,6 +102,12 @@ import {
   type BorrowRequest,
 } from "@/api/client";
 import { LAST_SYNC_AT_KEY, SYNC_ARCHIVED_KEY } from "@/constants";
+import {
+  bulkySeries,
+  jsonBytes,
+  padToJustUnderPutCap,
+  SERIES_KEYS,
+} from "../helpers/largeSeriesList";
 
 const USER_ID = "user-123";
 const FAMILY_ID = "fam-1";
@@ -270,11 +284,13 @@ function isSharedOf(books: BookEntry[], bookId: string): BoolFlag | undefined {
 function mockScrape(
   books: ScrapedBook[],
   libraryIds: ReadonlySet<string> | null = null,
+  series?: ReadonlyMap<string, BookSeries>,
 ): void {
   vi.mocked(scrapeLibrary).mockResolvedValue({
     books,
     complete: true,
     libraryIds,
+    ...(series && { series }),
   });
 }
 
@@ -1119,6 +1135,167 @@ describe("uploadSyncBooksRereadingOnConflict (via syncBooks)", () => {
       expect(result.autoSharedCount).toBe(0);
       expect(result.autoShareHeldCount).toBe(101);
     });
+  });
+
+  // See the header → "Series".
+  describe("book series", () => {
+    const BULK_COUNT = 40;
+    const bulkIds = Array.from(
+      { length: BULK_COUNT },
+      (_, i) => `2109${String(i).padStart(11, "0")}`,
+    );
+    const seriesFor = (ids: string[], make = shortSeries) =>
+      new Map(ids.map((id, i) => [id, make(i + 1)] as const));
+
+    function shortSeries(seriesOrder: number): BookSeries {
+      return { seriesId: "s1", seriesTitle: "系列一", seriesOrder };
+    }
+
+    /** Scraped cards carry the series the same way `scrapeLibrary` spreads it in. */
+    function withSeriesOf(
+      ids: string[],
+      series: ReadonlyMap<string, BookSeries>,
+    ): ScrapedBook[] {
+      return ids.map((id) => ({ ...scrapedBook(id), ...series.get(id) }));
+    }
+
+    /** 40 saved books, every third one shared; `nearCap` pads the list to just under 2 MB. */
+    function bulkSaved(nearCap: boolean): BookEntry[] {
+      const books = bulkIds.map((id, i) =>
+        savedBook(id, i % 3 === 0 ? BoolFlag.TRUE : BoolFlag.FALSE),
+      );
+      return nearCap ? padToJustUnderPutCap(books) : books;
+    }
+
+    function expectNoSeries(books: BookEntry[]): void {
+      expect(books).toHaveLength(BULK_COUNT);
+      for (const book of books) {
+        for (const key of SERIES_KEYS) expect(book).not.toHaveProperty(key);
+      }
+    }
+
+    it("gives a saved archived book that was not scraped its series, keeping its flags and the book count", async () => {
+      const series = seriesFor([BOOK_A, GONE_ID]);
+      mockScrape(
+        withSeriesOf([BOOK_A], series),
+        new Set([BOOK_A, GONE_ID, KEPT_ID]),
+        series,
+      );
+      const archived = {
+        ...savedBook(GONE_ID, BoolFlag.TRUE),
+        isArchived: BoolFlag.TRUE,
+      };
+      const outside = {
+        ...savedBook(KEPT_ID),
+        isArchived: BoolFlag.TRUE,
+      };
+      const server = createFakeServer(
+        storedRecord([savedBook(BOOK_A), archived, outside]),
+      );
+
+      const result = await runSync(server.client);
+
+      expect(result.success).toBe(true);
+      expect(server.puts[0].body.books).toEqual([
+        { ...savedBook(BOOK_A), ...series.get(BOOK_A) },
+        { ...archived, ...series.get(GONE_ID) },
+        outside,
+      ]);
+      expect(result.books).toEqual(server.puts[0].body.books);
+    });
+
+    it("keeps the stored series when this scrape read none", async () => {
+      mockScrape([scrapedBook(BOOK_A)]);
+      const stored = { ...savedBook(BOOK_A, BoolFlag.TRUE), ...shortSeries(4) };
+      const server = createFakeServer(storedRecord([stored]));
+
+      await runSync(server.client);
+
+      expect(server.puts[0].body.books).toEqual([stored]);
+    });
+
+    it.each([
+      { setting: "on", flag: BoolFlag.TRUE, shared: [BOOK_B] },
+      { setting: "off", flag: BoolFlag.FALSE, shared: [] },
+    ])(
+      "shares exactly the same books with and without series (新書預設開放 $setting)",
+      async ({ flag, shared }) => {
+        // A saved unshared, B new, GONE removed earlier while unshared: one series holds all three.
+        const ids = [BOOK_A, BOOK_B, GONE_ID];
+        const record = {
+          ...storedRecord([savedBook(BOOK_A)]),
+          newBookDefaultShared: flag,
+          removedUnsharedBookIds: [GONE_ID],
+        };
+        const flagsFor = async (series: ReadonlyMap<string, BookSeries>) => {
+          mockScrape(withSeriesOf(ids, series), null, series);
+          const server = createFakeServer(record);
+          const result = await runSync(server.client);
+          expect(result.autoSharedCount).toBe(shared.length);
+          const { books } = server.puts[0].body;
+          return {
+            shared: books
+              .filter((b) => b.isShared === BoolFlag.TRUE)
+              .map((b) => b.bookId),
+            withSeries: books.filter((b) => b.seriesId !== undefined).length,
+          };
+        };
+
+        expect(await flagsFor(new Map())).toEqual({ shared, withSeries: 0 });
+        expect(await flagsFor(seriesFor(ids))).toEqual({
+          shared,
+          withSeries: 3,
+        });
+      },
+    );
+
+    it("leaves the series out of a list that only fits without it, and changes nothing else", async () => {
+      const series = seriesFor(bulkIds, bulkySeries);
+      const saved = bulkSaved(true);
+      mockScrape(withSeriesOf(bulkIds, series), null, series);
+      const server = createFakeServer(storedRecord(saved));
+
+      const result = await runSync(server.client);
+
+      expect(result.success).toBe(true);
+      const { body } = server.puts[0];
+      expectNoSeries(body.books);
+      expect(body.books).toEqual(saved);
+      expect(jsonBytes(body)).toBeLessThanOrEqual(BOOKS_PUT_MAX_BYTES);
+      // The fixture is a real over-cap case: the same books with their series would not fit.
+      expect(
+        jsonBytes(saved.map((b) => ({ ...b, ...series.get(b.bookId) }))),
+      ).toBeGreaterThan(BOOKS_PUT_MAX_BYTES);
+      expect(result.books).toEqual(body.books);
+    });
+
+    it.each([
+      { first: "fits", firstNearCap: false, second: "is over the cap" },
+      { first: "is over the cap", firstNearCap: true, second: "fits" },
+    ])(
+      "checks the size again for the 409 re-read: the first list $first, the second $second",
+      async ({ firstNearCap }) => {
+        const series = seriesFor(bulkIds, bulkySeries);
+        mockScrape(withSeriesOf(bulkIds, series), null, series);
+        const server = createFakeServer(storedRecord(bulkSaved(firstNearCap)), {
+          beforePut: (index, state) => {
+            if (index !== 0) return;
+            state.stored = storedRecord(bulkSaved(!firstNearCap), "race");
+          },
+        });
+
+        const result = await runSync(server.client);
+
+        expect(server.puts.map((p) => p.outcome)).toEqual(["conflict", "ok"]);
+        const sent = server.puts.map((p) => p.body.books);
+        const [dropped, kept] = firstNearCap ? sent : [sent[1], sent[0]];
+        expectNoSeries(dropped);
+        expect(kept).toEqual(
+          bulkSaved(false).map((b) => ({ ...b, ...series.get(b.bookId) })),
+        );
+        expect(result.books).toEqual(sent[1]);
+      },
+    );
   });
 
   // See the header → "Text-field caps".

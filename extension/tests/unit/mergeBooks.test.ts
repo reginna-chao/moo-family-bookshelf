@@ -173,3 +173,75 @@ describe("mergeBooks — legacy short-id entries", () => {
     );
   });
 });
+
+// One unit: all three fields come from the scrape, else all three from the saved book.
+describe("mergeBooks — series", () => {
+  const SCRAPED = { seriesId: "new", seriesTitle: "新系列", seriesOrder: 2 };
+  const SAVED = { seriesId: "old", seriesTitle: "舊系列", seriesOrder: 7 };
+
+  function seriesOf(book: BookEntry): Record<string, unknown> {
+    return Object.fromEntries(
+      Object.entries(book).filter(([key]) => key.startsWith("series")),
+    );
+  }
+
+  it.each<{
+    name: string;
+    scraped: Partial<ScrapedBook>;
+    saved: Partial<BookEntry>;
+    expected: Record<string, unknown>;
+  }>([
+    { name: "both", scraped: SCRAPED, saved: SAVED, expected: SCRAPED },
+    { name: "scrape only", scraped: SCRAPED, saved: {}, expected: SCRAPED },
+    { name: "saved only", scraped: {}, saved: SAVED, expected: SAVED },
+    { name: "neither", scraped: {}, saved: {}, expected: {} },
+    {
+      name: "an incomplete scraped series over a saved one",
+      scraped: { seriesId: "new", seriesTitle: "新系列" },
+      saved: SAVED,
+      expected: SAVED,
+    },
+    {
+      name: "two saved fields only",
+      scraped: {},
+      saved: { seriesId: "old", seriesOrder: 7 },
+      expected: {},
+    },
+    {
+      name: "two halves that would be complete together",
+      scraped: { seriesId: "new", seriesTitle: "新系列" },
+      saved: { seriesOrder: 7 },
+      expected: {},
+    },
+  ])("resolves $name", ({ scraped, saved, expected }) => {
+    const [merged] = mergeBooks([makeScraped(scraped)], [makeSaved(saved)]);
+    expect(seriesOf(merged)).toEqual(expected);
+  });
+
+  it("keeps the series of a new book and of a saved book not scraped", () => {
+    const merged = mergeBooks(
+      [makeScraped({ bookId: "b1", title: "甲", ...SCRAPED })],
+      [makeSaved({ bookId: "b2", title: "乙", ...SAVED })],
+    );
+    expect(merged.map((b) => [b.bookId, seriesOf(b)])).toEqual([
+      ["b1", SCRAPED],
+      ["b2", SAVED],
+    ]);
+  });
+
+  it.each([
+    { saved: BoolFlag.TRUE, expected: BoolFlag.TRUE },
+    { saved: BoolFlag.FALSE, expected: BoolFlag.FALSE },
+    { saved: undefined, expected: BoolFlag.FALSE },
+  ])(
+    "leaves isShared at $expected whatever series the book gains (saved $saved)",
+    ({ saved, expected }) => {
+      const savedBooks =
+        saved === undefined ? [] : [makeSaved({ isShared: saved })];
+      const [withSeries] = mergeBooks([makeScraped(SCRAPED)], savedBooks);
+      const [without] = mergeBooks([makeScraped()], savedBooks);
+      expect(withSeries.isShared).toBe(expected);
+      expect(withSeries).toEqual({ ...without, ...SCRAPED });
+    },
+  );
+});

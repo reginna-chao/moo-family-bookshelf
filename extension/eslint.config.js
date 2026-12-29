@@ -18,7 +18,6 @@ const MAX_LINES_LEGACY_CEILINGS = {
   "src/content/readmoo-lend.ts": 255,
   "src/dialog/App.tsx": 458,
   "src/dialog/BorrowTab.tsx": 456,
-  "src/dialog/FamilyShelf.tsx": 205,
   "src/dialog/MemberList.tsx": 296,
   "src/dialog/Onboarding.tsx": 212,
   "src/dialog/OverflowMenu.tsx": 206,

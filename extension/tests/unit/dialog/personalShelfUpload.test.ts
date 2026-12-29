@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { BOOKS_PUT_MAX_BYTES } from "moo-family-bookshelf-shared/api/bookFieldLimits";
 import { uploadPersonalShelf } from "@/dialog/personalShelfUpload";
 import {
   BoolFlag,
@@ -6,6 +7,12 @@ import {
   type ApiClient,
   type BookEntry,
 } from "@/api/client";
+import {
+  bulkySeries,
+  jsonBytes,
+  padToJustUnderPutCap,
+  SERIES_KEYS,
+} from "../../helpers/largeSeriesList";
 
 /**
  * `dialog/personalShelfUpload.ts` (#259) — the network half of the Extension's
@@ -263,5 +270,87 @@ describe("uploadPersonalShelf (Extension)", () => {
         raw: null,
       }),
     ).rejects.toThrow("offline");
+  });
+});
+
+// Optional series fields must never fail a save (`shared/src/personal/seriesBodyFit.ts`).
+describe("uploadPersonalShelf — book series and the 2 MB cap", () => {
+  const ids = Array.from(
+    { length: 40 },
+    (_, i) => `2109${String(i).padStart(11, "0")}`,
+  );
+  const plain = ids.map((id, i) =>
+    makeBook(id, i % 3 === 0 ? BoolFlag.TRUE : BoolFlag.FALSE),
+  );
+  const nearCap = padToJustUnderPutCap(plain);
+  const withSeries = (books: BookEntry[]) =>
+    books.map((book, i) => ({ ...book, ...bulkySeries(i + 1) }));
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const save = (api: ApiClient, books: BookEntry[]) =>
+    uploadPersonalShelf({
+      apiClient: api,
+      userId: USER,
+      displayName: "",
+      books,
+      dirtyBookIds: new Set([ids[0]]),
+      raw: { lastUpdated: L0 },
+    });
+
+  it("sends the series of a list that fits", async () => {
+    const api = client();
+    await save(api, withSeries(plain));
+    expect(vi.mocked(api.updatePersonalBooks).mock.calls[0][1].books).toEqual(
+      withSeries(plain),
+    );
+  });
+
+  it("drops only the series of a list that is over the cap with it", async () => {
+    const api = client();
+
+    const result = await save(api, withSeries(nearCap));
+
+    expect(result.ok).toBe(true);
+    const body = vi.mocked(api.updatePersonalBooks).mock.calls[0][1];
+    expect(body.books).toEqual(nearCap);
+    expect(jsonBytes(body)).toBeLessThanOrEqual(BOOKS_PUT_MAX_BYTES);
+  });
+
+  it("checks the size again when a conflict rebases the save onto a larger record", async () => {
+    // The save keeps its own books, but every record field of the re-read goes back with them.
+    const reread = {
+      books: withSeries(plain),
+      lastUpdated: L1,
+      futureField: "x".repeat(BOOKS_PUT_MAX_BYTES - 20_000),
+    };
+    const api = client({
+      getPersonalBooks: vi.fn().mockResolvedValue({ data: reread }),
+      updatePersonalBooks: vi
+        .fn()
+        .mockResolvedValueOnce(CONFLICT)
+        .mockResolvedValueOnce({ data: { ok: true } }),
+    });
+
+    await save(api, withSeries(plain));
+
+    const [first, second] = vi
+      .mocked(api.updatePersonalBooks)
+      .mock.calls.map(([, body]) => body);
+    expect(first.books).toEqual(withSeries(plain));
+    expect(second.expectedLastUpdated).toBe(L1);
+    expect(jsonBytes(second)).toBeLessThanOrEqual(BOOKS_PUT_MAX_BYTES);
+    expect(second.books.map((b) => [b.bookId, b.isShared])).toEqual(
+      plain.map((b) => [b.bookId, b.isShared]),
+    );
+    for (const book of second.books) {
+      for (const key of SERIES_KEYS) expect(book).not.toHaveProperty(key);
+    }
   });
 });

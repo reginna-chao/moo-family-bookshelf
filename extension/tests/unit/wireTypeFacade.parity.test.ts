@@ -34,11 +34,12 @@ import { describe, it, expect } from "vitest";
  *
  * Where a consolidated name may live: `shared/src/api/types.ts` itself, or a
  * sibling module it re-exports wholesale with `export * from "./<module>"`
- * (`verifyTypes.ts` / `publicShelfTypes.ts`, split out to keep types.ts under
- * the line cap). Every import of `moo-family-bookshelf-shared/api/types` still
- * sees them, so the façades are unaffected; the positive anchor reads the
- * whole set, and a dedicated case pins the two known re-exports so a dropped
- * `export *` cannot shrink the set unnoticed.
+ * (`verifyTypes.ts` / `publicShelfTypes.ts` / `bookEntry.ts`, split out to keep
+ * types.ts under the line cap). Every import of
+ * `moo-family-bookshelf-shared/api/types` still sees them, so the façades are
+ * unaffected; the positive anchor reads the whole set, and a dedicated case
+ * pins the three known re-exports so a dropped `export *` cannot shrink the set
+ * unnoticed.
  *
  * Why the last case uses no normalisation: each suite runs only its own copy,
  * so a copy left un-updated guards one app only. The files sit at the same
@@ -141,7 +142,8 @@ describe("wire-type façades", () => {
     const types = readRepoFile(SHARED_TYPES_PATH);
     expect(types).toContain('export * from "./verifyTypes";');
     expect(types).toContain('export * from "./publicShelfTypes";');
-    expect(sharedTypeSources()).toHaveLength(3);
+    expect(types).toContain('export * from "./bookEntry";');
+    expect(sharedTypeSources()).toHaveLength(4);
   });
 
   it.each(FACADES)(

@@ -1,4 +1,5 @@
 import browser from "webextension-polyfill";
+import { dropSeriesIfTooLarge } from "moo-family-bookshelf-shared/personal/seriesBodyFit";
 import {
   ApiClient,
   BookEntry,
@@ -39,7 +40,11 @@ async function uploadCachedBooks(
     books,
     lastUpdated: new Date().toISOString(),
   };
-  const response = await api.updatePersonalBooks(userId, personalBooks);
+  // The cache holds series (every personal-shelf save rewrites it), so this PUT needs the size check too.
+  const response = await api.updatePersonalBooks(
+    userId,
+    dropSeriesIfTooLarge(personalBooks),
+  );
   return !response.error;
 }
 

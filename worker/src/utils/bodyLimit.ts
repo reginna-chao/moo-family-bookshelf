@@ -1,11 +1,13 @@
 /** Per-route body limits for the `/api/*` guard in `index.ts`: 256KB default; 2MB only for the WHOLE-list
- *  `PUT /api/user/:id/books` (~400–500 B JSON per book ⇒ ~4000–5000 books). PATCH / family-prefs: default. */
+ *  `PUT /api/user/:id/books` (~500–600 B JSON per book ⇒ ~3500–4200 books). PATCH / family-prefs: default. */
+
+import { BOOKS_PUT_MAX_BYTES } from "moo-family-bookshelf-shared/api/bookFieldLimits";
 
 /** Default max request body size: 256KB. */
 export const DEFAULT_MAX_BODY_SIZE = 256 * 1024;
 
-/** Max request body size for `PUT /api/user/:id/books`: 2MB. */
-export const PUT_BOOKS_MAX_BODY_SIZE = 2 * 1024 * 1024;
+/** Max request body size for `PUT /api/user/:id/books`: 2MB. Shared, so a client can measure its own upload. */
+export const PUT_BOOKS_MAX_BODY_SIZE = BOOKS_PUT_MAX_BYTES;
 
 export interface BodyLimit {
   /** Largest accepted body, in bytes. */

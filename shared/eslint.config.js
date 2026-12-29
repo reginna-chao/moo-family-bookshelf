@@ -25,8 +25,7 @@ const BROWSER_ONLY_GLOBALS = [
 // entry — split the file instead. Keys are relative to this directory.
 const MAX_LINES = 200;
 const MAX_LINES_LEGACY_CEILINGS = {
-  "src/api/entityText.ts": 246,
-  "src/api/types.ts": 206,
+  "src/api/entityText.ts": 227,
   "src/config/readmoo.ts": 333,
 };
 

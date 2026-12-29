@@ -205,3 +205,31 @@ describe("useSearch", () => {
     expect(result.current.filteredItems).toHaveLength(1);
   });
 });
+
+describe("useSearch — searchAlias", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const BOOKS = [
+    { title: "第一集", author: "A", searchAlias: "Dragon 系列" },
+    { title: "單行本", author: "B" },
+  ];
+
+  it.each([
+    { name: "the alias, ignoring case", term: "dragon", found: ["第一集"] },
+    { name: "a title with no alias", term: "單行", found: ["單行本"] },
+    { name: "nothing else", term: "undefined", found: [] },
+  ])("matches $name", ({ term, found }) => {
+    const { result } = renderHook(() => useSearch(BOOKS));
+    act(() => result.current.setSearchTerm(term));
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(result.current.filteredItems.map((b) => b.title)).toEqual(found);
+  });
+});

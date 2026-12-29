@@ -1,10 +1,12 @@
 /** Library-page book scraping on `next.readmoo.com` and `read.readmoo.com` (moved selectors go through
  *  `queryWithLegacyFallback`); a card needs a hover to reveal `.openbook-overlay` (legacy: `.openbook`). */
 
+import type { BookSeries } from "moo-family-bookshelf-shared/api/bookSeries";
 import { READMOO_SELECTORS } from "moo-family-bookshelf-shared/config/readmoo";
 import { READMOO_STORE_BOOK_URL_BASE } from "moo-family-bookshelf-shared/config/readmooStore";
 import { BoolFlag } from "../api/client";
 import { requestFiberData, requestLibraryFiberData } from "./fiber-data";
+import { readBookSeries } from "./fiber-series";
 import { queryWithLegacyFallback } from "./readmoo-dom";
 import {
   paginateLibrary,
@@ -18,7 +20,7 @@ import {
 } from "./scraper-ids";
 import { isLibraryScrapeComplete, type ScrapeResult } from "./scrapeResult";
 
-export interface ScrapedBook {
+export interface ScrapedBook extends Partial<BookSeries> {
   bookId: string;
   title: string;
   author: string;
@@ -130,7 +132,8 @@ export { scrapeUserEmail, scrapeDisplayName } from "./scraper-profile";
  * again after it so cards rendered by later scrolls are stamped too (the
  * bridge skips cards already stamped). The list total comes from that second
  * request, read together with the card count it is compared against, as are
- * the account's library ids (`ScrapeResult.libraryIds`).
+ * the account's library ids (`ScrapeResult.libraryIds`) and the books' series
+ * (`ScrapeResult.series`, absent when none could be read).
  */
 export async function scrapeLibrary(
   opts?: ScrapeBooksOptions,
@@ -140,13 +143,16 @@ export async function scrapeLibrary(
     await requestFiberData();
     const belowPageCap = await paginateLibrary(opts?.onProgress);
     const { listTotal, libraryIds } = await requestLibraryFiberData();
+    const series = readBookSeries();
     const items = document.querySelectorAll(READMOO_SELECTORS.libraryItem);
     const books: ScrapedBook[] = [];
     let skippedCount = 0;
     for (const item of items) {
       const outcome = await scrapeItem(item);
       if (outcome === null) skippedCount++;
-      else if (outcome !== "borrowed") books.push(outcome);
+      else if (outcome !== "borrowed") {
+        books.push({ ...outcome, ...series.get(outcome.bookId) });
+      }
     }
     const complete = isLibraryScrapeComplete({
       skippedCount,
@@ -154,7 +160,12 @@ export async function scrapeLibrary(
       listTotal,
       itemCount: items.length,
     });
-    return { books, complete, libraryIds };
+    return {
+      books,
+      complete,
+      libraryIds,
+      ...(series.size > 0 && { series }),
+    };
   } finally {
     window.scrollTo(0, originalScrollY);
   }

@@ -19,7 +19,6 @@ const MAX_LINES_LEGACY_CEILINGS = {
   "src/hooks/useFamilyData.tsx": 396,
   "src/hooks/usePublicShelfActions.ts": 278,
   "src/pages/BorrowPage.tsx": 259,
-  "src/pages/FamilyShelfPage.tsx": 217,
 };
 
 export default tseslint.config(

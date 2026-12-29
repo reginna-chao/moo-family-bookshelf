@@ -168,6 +168,14 @@ const TWINS: TwinPair[] = [
       "The marking rules already live in shared/src/borrow/marks.ts; these twins only read the remembered ids and merge them with the live requests, so a drift makes one app show other 借閱中 / 借閱過 marks, or report a failed read the other keeps silent. Apply the same edit to both files.",
   },
   {
+    what: "the family-shelf listing hook",
+    extension: "extension/src/dialog/useFamilyShelfListing.ts",
+    pwa: "pwa/src/hooks/useFamilyShelfListing.ts",
+    marker: "export function useFamilyShelfListing<T extends ListedBook>({",
+    stake:
+      "Series grouping and cover choice already live in shared/src/familyShelf/series.ts; these twins hold the order of search, sort, paging and grouping, and when an open series closes, so a drift makes one app count or page the shelf differently, or lose the keyboard focus after a series closes. Apply the same edit to both files.",
+  },
+  {
     what: "the sync-code @host test fixtures",
     extension: "extension/tests/helpers/syncCodeHostFixtures.ts",
     pwa: "pwa/tests/helpers/syncCodeHostFixtures.ts",

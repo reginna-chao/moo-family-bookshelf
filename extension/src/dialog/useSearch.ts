@@ -4,6 +4,8 @@ import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 interface Searchable {
   title: string;
   author: string;
+  /** Extra text an item is also found by (the family shelf passes the series name). */
+  searchAlias?: string;
 }
 
 interface UseSearchResult<T> {
@@ -16,7 +18,7 @@ interface UseSearchResult<T> {
 
 /**
  * Hook for client-side search with debounce.
- * Performs case-insensitive substring matching on title and author fields.
+ * Performs case-insensitive substring matching on title, author and searchAlias.
  */
 export function useSearch<T extends Searchable>(
   items: T[],
@@ -47,7 +49,8 @@ export function useSearch<T extends Searchable>(
     return items.filter(
       (item) =>
         item.title.toLowerCase().includes(term) ||
-        item.author.toLowerCase().includes(term),
+        item.author.toLowerCase().includes(term) ||
+        (item.searchAlias?.toLowerCase().includes(term) ?? false),
     );
   }, [items, debouncedTerm]);
 

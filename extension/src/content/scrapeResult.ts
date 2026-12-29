@@ -1,6 +1,7 @@
 /** Completeness of a library scrape (pure, no DOM): COMPLETE only when POSITIVELY known to have seen
  *  every owned book. See docs/architecture.md → Content Script 的擷取與注入. */
 
+import type { BookSeries } from "moo-family-bookshelf-shared/api/bookSeries";
 import type { ScrapedBook } from "./scraper";
 
 export interface ScrapeResult {
@@ -9,6 +10,8 @@ export interface ScrapeResult {
   /** Every id Readmoo holds for the account (fiber bridge); null when unreadable. A KEEP-set only,
    *  never used to ADD books — see docs/architecture.md → Content Script 的擷取與注入. */
   libraryIds: ReadonlySet<string> | null;
+  /** bookId → series for the books in the account's library, scraped here or not; absent when none was read. */
+  series?: ReadonlyMap<string, BookSeries>;
 }
 
 export interface LibraryScrapeStats {
@@ -49,7 +52,8 @@ export function combineScrapeResults(
   return {
     books: [...library.books, ...archive.books],
     complete: library.complete && archive.complete,
-    // The main-view pass reads the whole account; the archive pass's value is ignored.
+    // The main-view pass reads the whole account; the archive pass's values are ignored.
     libraryIds: library.libraryIds,
+    ...(library.series && { series: library.series }),
   };
 }

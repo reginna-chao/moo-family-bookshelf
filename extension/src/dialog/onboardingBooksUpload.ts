@@ -10,6 +10,7 @@ import type { ScrapedBook } from "../content/scraper";
 import type { ApiErrorPayload } from "moo-family-bookshelf-shared/api/types";
 import { BOOKS_CONFLICT_CODE } from "moo-family-bookshelf-shared/personal/saveErrors";
 import { expectedLastUpdatedOf } from "moo-family-bookshelf-shared/personal/fullPutConflict";
+import { dropSeriesIfTooLarge } from "moo-family-bookshelf-shared/personal/seriesBodyFit";
 import { mergeBooks } from "./mergeBooks";
 import {
   loadSavedBooksForSync,
@@ -54,7 +55,7 @@ function buildOnboardingRecord(
     undefined,
     fit.skippedTitles,
   );
-  return {
+  return dropSeriesIfTooLarge({
     schemaVersion: PERSONAL_BOOKS_SCHEMA_VERSION,
     userId: p.userId,
     displayName: "",
@@ -62,7 +63,7 @@ function buildOnboardingRecord(
     lastUpdated: new Date().toISOString(),
     // Undefined is dropped by JSON.stringify, so no precondition is sent.
     expectedLastUpdated: expectedLastUpdatedOf(saved.raw),
-  };
+  });
 }
 
 /**

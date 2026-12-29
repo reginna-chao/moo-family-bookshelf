@@ -21,6 +21,11 @@
  * pinned in the expiry `it.each`; the TTL `it.each` has no case in the band by
  * design, and its "one minute ahead" row is the lower valid bound.
  *
+ * Series fields: which series a book belongs to is for the family bookshelf
+ * only, so a snapshot carries none of the three keys. The caller's books must
+ * come back unmodified, because the books handlers build the snapshot from the
+ * same objects they store in `user:{id}`.
+ *
  * resolvePublicShelves — the lazy-migration fallback rule: one pure function
  * decides, for EVERY caller (public read path, books PUT/PATCH, the four shelf
  * write handlers, account deletion), which shelf list is authoritative. Its
@@ -225,6 +230,26 @@ describe("writePublicSnapshot", () => {
       createdAt: shelf.createdAt,
       expiresAt: shelf.expiresAt,
     } satisfies PublicShelfSnapshot);
+  });
+
+  it("leaves the series fields out of the snapshot and keeps the rest of the book", async () => {
+    // See the header → "Series fields".
+    const plain = makeBook("book1", BoolFlag.TRUE);
+    const inSeries: BookEntry = {
+      ...plain,
+      seriesId: "210439468000900",
+      seriesTitle: "測試系列",
+      seriesOrder: 1,
+    };
+    const books = [{ ...inSeries }];
+
+    await writePublicSnapshot(kv, ALICE, makeShelf(null), books);
+
+    expect((await readSnapshot())?.books).toStrictEqual([plain]);
+    const raw = await kv.get(SNAPSHOT_KEY);
+    expect(raw).toContain('"bookId"');
+    expect(raw).not.toContain('"series');
+    expect(books).toStrictEqual([inSeries]);
   });
 
   it("overwrites a stored snapshot with an empty list when every book is unshared", async () => {

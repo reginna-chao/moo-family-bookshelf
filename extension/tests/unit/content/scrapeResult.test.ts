@@ -204,3 +204,25 @@ describe("combineScrapeResults", () => {
     expect(result.libraryIds).toBeNull();
   });
 });
+
+describe("combineScrapeResults — series", () => {
+  const seriesOf = (seriesTitle: string) =>
+    new Map([
+      ["210000000000001", { seriesId: "s1", seriesTitle, seriesOrder: 1 }],
+    ]);
+  const pass = { books: [], complete: true, libraryIds: null };
+
+  it("keeps the library pass's series and ignores the archive pass's", () => {
+    const series = seriesOf("書櫃");
+    const archive = { ...pass, series: seriesOf("封存") };
+    expect(combineScrapeResults({ ...pass, series }, archive).series).toBe(
+      series,
+    );
+  });
+
+  it("has no series key when only the archive pass read some", () => {
+    expect(
+      combineScrapeResults(pass, { ...pass, series: seriesOf("封存") }),
+    ).not.toHaveProperty("series");
+  });
+});

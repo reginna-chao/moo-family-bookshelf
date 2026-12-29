@@ -4,6 +4,13 @@ import { migratePersonalBooksCache as reExported } from "@/dialog/onboardingFlow
 import { BoolFlag, type ApiClient } from "@/api/client";
 import { DISPLAY_NAME_KEY, PERSONAL_BOOKS_CACHE_KEY } from "@/constants";
 import { encodePersonalBooksCache } from "@/dialog/personalBooksCache";
+import { BOOKS_PUT_MAX_BYTES } from "moo-family-bookshelf-shared/api/bookFieldLimits";
+import {
+  bulkySeries,
+  jsonBytes,
+  padToJustUnderPutCap,
+  SERIES_KEYS,
+} from "../../helpers/largeSeriesList";
 
 /**
  * #236: the cache is uploaded ONLY when the server holds no record. An existing
@@ -22,6 +29,9 @@ import { encodePersonalBooksCache } from "@/dialog/personalBooksCache";
  *
  * #471: the calls stay on the endpoint read at entry. Once the client has moved
  * to another server the upload is not sent, and the cache is kept.
+ *
+ * Series: the cache holds the optional series fields, so a list that is over the
+ * server's 2 MB cap only because of them is uploaded without them.
  */
 
 const USER_ID = "user-abc";
@@ -233,6 +243,55 @@ describe("migratePersonalBooksCache", () => {
 
       expect(api.updatePersonalBooks).not.toHaveBeenCalled();
       expect(api.getPersonalBooks).not.toHaveBeenCalled();
+      expect(await cacheStillThere()).toBe(false);
+    });
+  });
+
+  // See the header → "Series".
+  describe("a cache holding book series", () => {
+    const plain = Array.from({ length: 40 }, (_, i) => ({
+      ...CACHED[0],
+      bookId: `2109${String(i).padStart(11, "0")}`,
+      isShared: i % 3 === 0 ? BoolFlag.TRUE : BoolFlag.FALSE,
+    }));
+    const withSeries = (books: typeof plain) =>
+      books.map((book, i) => ({ ...book, ...bulkySeries(i + 1) }));
+
+    /** Caches `books`, migrates to a server without a record, and returns the PUT body. */
+    async function uploadedBody(books: typeof plain) {
+      await chrome.storage.local.set({
+        [PERSONAL_BOOKS_CACHE_KEY]: encodePersonalBooksCache(USER_ID, books),
+      });
+      const api = makeApi({ data: null });
+      await migratePersonalBooksCache(USER_ID, api);
+      expect(api.updatePersonalBooks).toHaveBeenCalledTimes(1);
+      return vi.mocked(api.updatePersonalBooks).mock.calls[0][1];
+    }
+
+    it("leaves out only the series when the list is over the cap with it, and removes the cache", async () => {
+      const nearCap = padToJustUnderPutCap(plain);
+      // The fixture is a real over-cap case.
+      expect(jsonBytes(withSeries(nearCap))).toBeGreaterThan(
+        BOOKS_PUT_MAX_BYTES,
+      );
+
+      const body = await uploadedBody(withSeries(nearCap));
+
+      expect(jsonBytes(body)).toBeLessThanOrEqual(BOOKS_PUT_MAX_BYTES);
+      for (const book of body.books) {
+        for (const key of SERIES_KEYS) expect(book).not.toHaveProperty(key);
+      }
+      expect(body.books.map((b) => [b.bookId, b.isShared])).toEqual(
+        plain.map((b) => [b.bookId, b.isShared]),
+      );
+      expect(body.books).toEqual(nearCap);
+      expect(await cacheStillThere()).toBe(false);
+    });
+
+    it("keeps the series of a list that fits", async () => {
+      const body = await uploadedBody(withSeries(plain));
+
+      expect(body.books).toEqual(withSeries(plain));
       expect(await cacheStillThere()).toBe(false);
     });
   });

@@ -284,6 +284,10 @@ export interface BookEntry {
   category: string;
   isShared: number; // BoolFlag: 0 = false, 1 = true
   isArchived?: number;
+  // Readmoo series: all three present or all absent (shared `parseBookSeries`).
+  seriesId?: string;
+  seriesTitle?: string;
+  seriesOrder?: number;
 }
 
 export type SelectionMode = "all-shared";

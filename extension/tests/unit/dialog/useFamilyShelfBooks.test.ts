@@ -12,8 +12,8 @@ import type { MemberBooks } from "@/dialog/familyDataTypes";
 import { BoolFlag, type BookEntry } from "@/api/client";
 
 /**
- * useFamilyShelfBooks, borrow marks only: which copies carry `borrowMark`, the borrowed view and its
- * count. Hidden and favorite behaviour is covered through the family-shelf `hide` / `favorite`
+ * useFamilyShelfBooks, borrow marks and the search alias only: which copies carry `borrowMark`, the
+ * borrowed view and its count, and the series name as `searchAlias`. Hidden and favorite behaviour is covered through the family-shelf `hide` / `favorite`
  * component suites. Same cases in both apps: extension/tests/unit/dialog/useFamilyShelfBooks.test.ts
  * and pwa/tests/unit/hooks/useFamilyShelfBooks.test.ts.
  */
@@ -140,5 +140,41 @@ describe("useFamilyShelfBooks borrow marks", () => {
       copies: [],
       borrowedCount: 0,
     });
+  });
+});
+
+describe("useFamilyShelfBooks search alias", () => {
+  it("is the series name, and no key at all for a book without a series", () => {
+    const members: MemberBooks[] = [
+      {
+        userId: ALICE,
+        displayName: "Alice",
+        books: [
+          {
+            ...book(LENT),
+            seriesId: "s1",
+            seriesTitle: "系列一",
+            seriesOrder: 1,
+          },
+          book(NEVER),
+        ],
+      },
+    ];
+    const { result } = renderHook(() =>
+      useFamilyShelfBooks({
+        members,
+        filterMember: "all",
+        userId: VIEWER,
+        updatedBookIds: new Set(),
+        hiddenRefs: new Set(),
+        isHidden: () => false,
+        favoriteRefs: new Set(),
+        isFavorite: () => false,
+        borrowMarks: new Map(),
+      }),
+    );
+    const [inSeries, single] = result.current.memberFilteredBooks;
+    expect(inSeries.searchAlias).toBe("系列一");
+    expect(single).not.toHaveProperty("searchAlias");
   });
 });

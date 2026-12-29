@@ -37,6 +37,7 @@ function toBookWithMember(
     ownerId: member.userId,
     isUpdated: updatedBookIds.has(b.bookId) ? BoolFlag.TRUE : BoolFlag.FALSE,
     borrowMark: markForBook(borrowMarks, member.userId, b.bookId, userId),
+    ...(b.seriesTitle !== undefined && { searchAlias: b.seriesTitle }),
   }));
 }
 
