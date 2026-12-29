@@ -491,7 +491,12 @@
 
 /* ── BookCard ─────────────────────────────────────────────────────────── */
 
+/* No `overflow: hidden` here: the borrow ribbon sticks out past the left edge.
+   The cover wrap and the info block clip their own content instead. */
 .moo-book-card {
+  /* Radius of the card's inner edge, i.e. inside its 1px border. */
+  --moo-book-card-inner-radius: calc(var(--moo-global-border-radius) - 1px);
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -499,7 +504,6 @@
   background: var(--moo-surface);
   border: 1px solid var(--moo-surface-alt);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  overflow: hidden;
   transition-property: box-shadow;
   transition-duration: var(--moo-transition-duration);
   transition-timing-function: var(--moo-transition-timing-function);
@@ -520,9 +524,11 @@
 .moo-book-card__link {
   display: block;
   text-decoration: none;
+  border-radius: var(--moo-book-card-inner-radius)
+    var(--moo-book-card-inner-radius) 0 0;
 }
 
-/* Inset ring: the card clips overflow, so an outset ring would be cut off. */
+/* Inset ring: an outset one would spill over the card's own edge. */
 .moo-book-card__link:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 var(--moo-focus-ring-width)
@@ -531,6 +537,9 @@
 
 .moo-book-card__cover-wrap {
   position: relative;
+  overflow: hidden;
+  border-radius: var(--moo-book-card-inner-radius)
+    var(--moo-book-card-inner-radius) 0 0;
 }
 
 /* Responsive cover sizing, applied to <LazyCover> via its className prop. */
@@ -560,7 +569,49 @@
   line-height: 16px;
 }
 
+/* 借閱中 / 借閱過: side-fold ribbon, 3px past the card's outer left edge.
+   No z-index: it must stay under the sticky notice. */
+.moo-book-card__borrow-ribbon {
+  position: absolute;
+  top: 8px;
+  left: -4px;
+  padding: 1px 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--moo-ribbon-bg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  color: var(--moo-ribbon-color);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The fold: a darker 5px triangle. It covers the card's border and overlaps the
+   cover by 1px, so no gap shows at fractional display scaling. */
+.moo-book-card__borrow-ribbon::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  border-top: 5px solid var(--moo-ribbon-fold);
+  border-left: 5px solid transparent;
+}
+
+.moo-book-card__borrow-ribbon--borrowing {
+  --moo-ribbon-bg: #fbbf24; /* amber-400 */
+  --moo-ribbon-fold: #b45309; /* amber-700 */
+  --moo-ribbon-color: #451a03; /* amber-950 */
+}
+
+.moo-book-card__borrow-ribbon--borrowed {
+  --moo-ribbon-bg: #d1d5db; /* gray-300 */
+  --moo-ribbon-fold: #6b7280; /* gray-500 */
+  --moo-ribbon-color: #1f2937; /* gray-800 */
+}
+
 .moo-book-card__info {
+  overflow: hidden;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -912,6 +963,14 @@
   margin-top: 8px;
 }
 
+/* One line in place of the book list when the current filter or search matches nothing. */
+.moo-shelf-status__no-books {
+  color: var(--moo-text-faint);
+  font-size: 14px;
+  text-align: center;
+  margin-top: 16px;
+}
+
 /* ── FamilyBookRow ────────────────────────────────────────────────────── */
 
 .moo-book-row {
@@ -994,6 +1053,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 借閱中 / 借閱過: its own line under the author, only as wide as its text. */
+.moo-book-row__borrow-badge {
+  width: fit-content;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--moo-global-border-radius);
+  line-height: 16px;
+}
+
+.moo-book-row__borrow-badge--borrowing {
+  background: #fef3c7; /* amber-100 */
+  color: #92400e; /* amber-800 */
+}
+
+.moo-book-row__borrow-badge--borrowed {
+  background: #e5e7eb; /* gray-200 */
+  color: #374151; /* gray-700 */
 }
 
 .moo-book-row__member {

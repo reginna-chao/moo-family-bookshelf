@@ -272,7 +272,7 @@ describe("borrow events — who is notified", () => {
     ]);
   });
 
-  it("hands the delivery to waitUntil rather than awaiting it in the response", async () => {
+  it("hands the borrowed-books write and the delivery to waitUntil rather than awaiting them in the response", async () => {
     const family = await seedFamily();
     await seedSubs(family, OWNER_KEY, [pushEntry(fcmEndpoint("owner"))]);
     const { ctx, waited, settle } = createExecutionCtx();
@@ -292,7 +292,8 @@ describe("borrow events — who is notified", () => {
     );
 
     expect(res.status).toBe(201);
-    expect(waited).toHaveLength(1);
+    // Two background tasks: `rememberLoans` for what the trim dropped, then `notifyBorrowEvent`.
+    expect(waited).toHaveLength(2);
     await settle();
     expect(calls.map((c) => c.url)).toEqual([fcmEndpoint("owner")]);
   });

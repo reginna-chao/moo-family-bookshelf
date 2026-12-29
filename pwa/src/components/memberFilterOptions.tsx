@@ -1,6 +1,15 @@
 import type { ReactNode } from "react";
-import { Users, UsersRound, User, Heart, EyeOff } from "lucide-react";
 import {
+  Users,
+  UsersRound,
+  User,
+  Heart,
+  BookCheck,
+  EyeOff,
+} from "lucide-react";
+import { BORROWED_FILTER_LABEL } from "moo-family-bookshelf-shared/borrow/marks";
+import {
+  BORROWED_FILTER_VALUE,
   FAVORITE_FILTER_VALUE,
   HIDDEN_FILTER_VALUE,
   type MemberFilterValue,
@@ -19,13 +28,15 @@ export interface MemberOption {
 
 /**
  * Build the member-filter options. Ordering is fixed:
- * all / all-except-self / self / each other member with books / favorite / hidden.
- * Member-scope counts exclude hidden books; favorite / hidden keep their totals.
+ * all / all-except-self / self / each other member with books / favorite /
+ * borrowed / hidden. Member-scope counts exclude hidden books; favorite /
+ * borrowed / hidden keep their totals.
  */
 export function buildOptions(
   members: MemberBooks[],
   userId: string,
   favoriteCount: number,
+  borrowedCount: number,
   hiddenCount: number,
   hiddenRefs: ReadonlySet<string>,
 ): MemberOption[] {
@@ -69,6 +80,13 @@ export function buildOptions(
       label: "我的最愛",
       icon: <Heart size={16} aria-hidden="true" />,
       count: favoriteCount,
+    },
+    {
+      key: BORROWED_FILTER_VALUE,
+      value: BORROWED_FILTER_VALUE,
+      label: BORROWED_FILTER_LABEL,
+      icon: <BookCheck size={16} aria-hidden="true" />,
+      count: borrowedCount,
     },
     {
       key: HIDDEN_FILTER_VALUE,

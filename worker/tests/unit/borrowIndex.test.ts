@@ -98,6 +98,11 @@
  *    after the index write would turn a persisted, successful settlement into a
  *    500 — and, on the member-removal route, refuse a removal that in fact
  *    happened.
+ *  - The result also carries the records `rememberLoans` needs once the index no
+ *    longer holds them: `loans`, the leaver's own LENT / RETURNED records as
+ *    BORROWER (present even when nothing was written), and `dropped`, what the
+ *    trim evicted from ANOTHER borrower — reachable when cancelling a request
+ *    the leaver owned pushes that borrower past the cap.
  *
  * deleteBorrowIndex: the dissolve path (sole-owner leave, sole-member account
  * deletion). The family key is going away, so the index would otherwise become
@@ -107,6 +112,9 @@
  * this call is removing the index outright. A legacy index ALREADY is the id
  * list, so it must not spend a KV read per record to rediscover ids it is
  * holding — the reason it deliberately does not go through `readBorrowIndex`.
+ * Its `onRecords` callback gets the stored records BEFORE any delete, so a
+ * failed delete cannot lose them; a legacy index or a corrupted container hands
+ * over none, and an absent index does not call it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createMockKV } from "../helpers/mockKv";
@@ -801,6 +809,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 0,
       evicted: 0,
+      loans: [],
+      dropped: [],
     });
     // One read, and it is the index key — the positive companion that stops
     // "wrote nothing" from passing because no KV call happened at all.
@@ -817,6 +827,7 @@ describe("settleDepartingBorrower", () => {
       cancelled: 1,
       evicted: 1,
       survives: false,
+      isLoan: false,
     },
     {
       label: "RETURNED",
@@ -824,6 +835,7 @@ describe("settleDepartingBorrower", () => {
       cancelled: 0,
       evicted: 1,
       survives: false,
+      isLoan: true,
     },
     {
       label: "REJECTED",
@@ -831,6 +843,7 @@ describe("settleDepartingBorrower", () => {
       cancelled: 0,
       evicted: 1,
       survives: false,
+      isLoan: false,
     },
     {
       label: "CANCELLED",
@@ -838,6 +851,7 @@ describe("settleDepartingBorrower", () => {
       cancelled: 0,
       evicted: 1,
       survives: false,
+      isLoan: false,
     },
     {
       label: "LENT",
@@ -845,16 +859,19 @@ describe("settleDepartingBorrower", () => {
       cancelled: 0,
       evicted: 0,
       survives: true,
+      isLoan: true,
     },
   ])(
-    "settles the leaver's own $label record as cancelled=$cancelled evicted=$evicted",
-    async ({ status, cancelled, evicted, survives }) => {
+    "settles the leaver's own $label record as cancelled=$cancelled evicted=$evicted, handed over as a loan: $isLoan",
+    async ({ status, cancelled, evicted, survives, isLoan }) => {
       const record = makeRecord(0, { status });
       await seedIndex([record]);
 
       expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
         cancelled,
         evicted,
+        loans: isLoan ? [record] : [],
+        dropped: [],
       });
 
       const stored = (await storedIndex()) as BorrowRequest[];
@@ -875,6 +892,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 1,
       evicted: 0,
+      loans: [],
+      dropped: [],
     });
 
     const stored = (await storedIndex()) as BorrowRequest[];
@@ -894,9 +913,12 @@ describe("settleDepartingBorrower", () => {
     await seedIndex([record]);
 
     const ops = watchKvOps(kv);
+    // Not a loan of the leaver's: the lender's side is never handed over.
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 0,
       evicted: 0,
+      loans: [],
+      dropped: [],
     });
 
     expect(ops.writeTrail()).toEqual([]);
@@ -922,6 +944,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 1,
       evicted: 2,
+      loans: [purged[0]],
+      dropped: [],
     });
 
     // Order is load-bearing, the module's standing rule: the index lands first.
@@ -953,6 +977,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 0,
       evicted: 0,
+      loans: [],
+      dropped: [],
     });
 
     expect(ops.writeTrail()).toEqual([]);
@@ -973,6 +999,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 0,
       evicted: 1,
+      loans: [purged],
+      dropped: [],
     });
 
     const stored = await storedIndex();
@@ -1002,6 +1030,8 @@ describe("settleDepartingBorrower", () => {
     expect(await settleDepartingBorrower(kv, FAMILY_ID, LEAVER)).toEqual({
       cancelled: 0,
       evicted: 2,
+      loans: [purged[0]],
+      dropped: [],
     });
 
     // The index write still counts, and the delete that could succeed did.
@@ -1016,14 +1046,92 @@ describe("settleDepartingBorrower", () => {
   });
 });
 
+describe("settleDepartingBorrower, records handed over", () => {
+  it("returns another borrower's record its own cancel pushed past the cap", async () => {
+    // STAYER is at the cap; the leaver owned one more PENDING, which turns terminal here.
+    const history = makeRecordsFor(
+      STAYER,
+      BORROW_HISTORY_KEEP,
+      BorrowStatus.RETURNED,
+      0,
+    );
+    const pending = makeRecord(BORROW_HISTORY_KEEP, {
+      borrowerId: STAYER,
+      ownerId: LEAVER,
+    });
+    await seedIndex([...history, pending]);
+
+    const result = await settleDepartingBorrower(kv, FAMILY_ID, LEAVER);
+
+    expect(result).toEqual({
+      cancelled: 1,
+      evicted: 0,
+      loans: [],
+      dropped: [history[0]],
+    });
+    expect(ids((await storedIndex()) as BorrowRequest[])).toEqual(
+      ids([...history.slice(1), pending]),
+    );
+  });
+
+  it("returns every loan of the leaver, in index order, and none of the others'", async () => {
+    const loans = [
+      makeRecord(0, { status: BorrowStatus.RETURNED }),
+      makeRecord(3, { status: BorrowStatus.LENT }),
+    ];
+    await seedIndex([
+      loans[0],
+      makeRecord(1),
+      makeRecord(2, { borrowerId: STAYER, status: BorrowStatus.LENT }),
+      loans[1],
+    ]);
+
+    const result = await settleDepartingBorrower(kv, FAMILY_ID, LEAVER);
+
+    expect(result.loans).toEqual(loans);
+  });
+});
+
 // --- deleteBorrowIndex (the dissolve path; pointer deletes come FIRST here) ---
 // See the header → "deleteBorrowIndex".
 
 describe("deleteBorrowIndex", () => {
+  it("hands the stored records to onRecords before any delete", async () => {
+    const records = makeRecords(2, BorrowStatus.RETURNED);
+    await seedIndex(records);
+    const ops = watchKvOps(kv);
+    const trailAtCall: string[][] = [];
+    const onRecords = vi.fn(() => {
+      trailAtCall.push(ops.writeTrail());
+    });
+
+    await deleteBorrowIndex(kv, FAMILY_ID, onRecords);
+
+    expect(onRecords.mock.calls).toEqual([[records]]);
+    expect(trailAtCall).toEqual([[]]);
+    // Positive companion: the deletes did follow.
+    expect(ops.deleteKeys()).toHaveLength(records.length + 1);
+  });
+
+  it.each([
+    { label: "a legacy index", stored: [requestIdAt(0)] },
+    { label: "a corrupted container", stored: { requests: "nope" } },
+  ])("hands over no record for $label", async ({ stored }) => {
+    await kv.put(kvKeys.borrowsByFamily(FAMILY_ID), JSON.stringify(stored));
+    const onRecords = vi.fn();
+
+    await deleteBorrowIndex(kv, FAMILY_ID, onRecords);
+
+    expect(onRecords.mock.calls).toEqual([[[]]]);
+  });
+
   it("does nothing when the family has no index", async () => {
     const ops = watchKvOps(kv);
+    const onRecords = vi.fn();
 
-    await deleteBorrowIndex(kv, FAMILY_ID);
+    await deleteBorrowIndex(kv, FAMILY_ID, onRecords);
+
+    expect(onRecords).not.toHaveBeenCalled();
 
     expect(ops.writeTrail()).toEqual([]);
     // Positive companion: the index key IS looked up, so the empty trail is a

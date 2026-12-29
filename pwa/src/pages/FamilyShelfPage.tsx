@@ -1,5 +1,4 @@
 import { useState, useMemo, useCallback } from "react";
-import { BoolFlag } from "@/api/client";
 import { useSearch } from "@/hooks/useSearch";
 import { useLoadMore } from "@/hooks/useLoadMore";
 import { useFamilyData } from "@/hooks/useFamilyData";
@@ -11,8 +10,10 @@ import {
   FamilyShelfLoading,
   FamilyShelfError,
   FamilyShelfEmpty,
+  PrefsSyncFailedNotice,
 } from "@/components/FamilyShelfStatus";
 import { useBookSort } from "@/hooks/useBookSort";
+import { buildMemberCanLendMap } from "moo-family-bookshelf-shared/borrow/memberCanLend";
 import { sortBooks } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import {
   useFamilyShelfBooks,
@@ -36,6 +37,7 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
     members: familyMembers,
     borrowRequests,
     refreshBorrowRequests,
+    borrowMarks,
     apiClient,
     familyId,
     hiddenRefs,
@@ -52,14 +54,10 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
   const { viewMode, setViewMode } = useFamilyShelfViewMode(userId);
   const { sort, setSort } = useBookSort(userId, "family");
 
-  const memberCanLendMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    for (const m of familyMembers ?? []) {
-      // canLend missing/undefined treated as TRUE (backward-compat)
-      map.set(m.userId, m.canLend !== BoolFlag.FALSE);
-    }
-    return map;
-  }, [familyMembers]);
+  const memberCanLendMap = useMemo(
+    () => buildMemberCanLendMap(familyMembers ?? []),
+    [familyMembers],
+  );
 
   const viewerCanLend = memberCanLendMap.get(userId) ?? true;
 
@@ -76,17 +74,23 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
     refreshBorrowRequests,
   });
 
-  const { memberFilteredBooks, totalBooks, favoriteCount, hiddenCount } =
-    useFamilyShelfBooks({
-      members,
-      filterMember,
-      userId,
-      updatedBookIds,
-      hiddenRefs,
-      isHidden,
-      favoriteRefs,
-      isFavorite,
-    });
+  const {
+    memberFilteredBooks,
+    totalBooks,
+    favoriteCount,
+    borrowedCount,
+    hiddenCount,
+  } = useFamilyShelfBooks({
+    members,
+    filterMember,
+    userId,
+    updatedBookIds,
+    hiddenRefs,
+    isHidden,
+    favoriteRefs,
+    isFavorite,
+    borrowMarks,
+  });
 
   const categoryFilteredBooks = useMemo(
     () => filterByCategory(memberFilteredBooks, categoryFilter),
@@ -157,18 +161,12 @@ export function FamilyShelfPage({ userId, pageSize }: FamilyShelfPageProps) {
         sort={sort}
         onSortChange={setSort}
         favoriteCount={favoriteCount}
+        borrowedCount={borrowedCount}
         hiddenCount={hiddenCount}
         hiddenRefs={hiddenRefs}
       />
 
-      {prefsSyncFailed && (
-        <div
-          role="status"
-          className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-snug text-amber-800"
-        >
-          ⚠️ 收藏與隱藏暫時無法同步。再按一次可重試，重新整理會失去未存的變更。
-        </div>
-      )}
+      {prefsSyncFailed && <PrefsSyncFailedNotice />}
 
       {/* The request was never created, so the borrow page will never explain
           this failure — role="alert", not "status". Clears on the next

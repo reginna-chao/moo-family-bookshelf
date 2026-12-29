@@ -15,6 +15,7 @@ export interface FamilyShelfToolbarProps {
   filterMember: MemberFilterValue;
   onMemberFilterChange: (value: MemberFilterValue) => void;
   favoriteCount: number;
+  borrowedCount: number;
   hiddenCount: number;
   hiddenRefs: ReadonlySet<string>;
   sort: BookSortMode;
@@ -40,6 +41,7 @@ export function FamilyShelfToolbar({
   filterMember,
   onMemberFilterChange,
   favoriteCount,
+  borrowedCount,
   hiddenCount,
   hiddenRefs,
   sort,
@@ -69,6 +71,7 @@ export function FamilyShelfToolbar({
             value={filterMember}
             onChange={onMemberFilterChange}
             favoriteCount={favoriteCount}
+            borrowedCount={borrowedCount}
             hiddenCount={hiddenCount}
             hiddenRefs={hiddenRefs}
           />

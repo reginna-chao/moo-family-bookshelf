@@ -177,7 +177,7 @@ describe("FamilyShelf — borrow failure notice", () => {
 
   it("re-mounts the alert node when the SAME failure happens a second time", async () => {
     // The banner's `key`: a repeated 申請借閱 failure writes the same string, so a never-remounted live region
-    // stays silent; without `key={borrowFailureKey}` the identity check fails (verified on this React).
+    // stays silent; without the `key` in BorrowFailedNotice the identity check fails (verified on this React).
     const createBorrowRequest = vi
       .fn()
       .mockRejectedValue(new ApiError("DUPLICATE_REQUEST", "already pending"));

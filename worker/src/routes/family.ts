@@ -7,6 +7,7 @@ import {
   type FamilyRecord,
   type KickedRecord,
   type AuthRecord,
+  type BorrowRequest,
   type VerifyRecord,
   normalizeFamilyRecord,
   hasMember,
@@ -64,7 +65,11 @@ import {
   deletionStartedDuring,
   settleDeletionForAdmission,
 } from "../services/accountDeletion";
-import { settleDepartingBorrower } from "../services/borrowIndex";
+import {
+  settleDepartingBorrower,
+  type BorrowDepartureSettlement,
+} from "../services/borrowIndex";
+import { rememberLoans } from "../services/borrowedBooks";
 import { dissolveFamily } from "../services/familyDissolve";
 import { isActiveMember, isLiveMembership } from "../services/membership";
 import {
@@ -74,6 +79,7 @@ import {
 } from "../services/currentSecretStepUp";
 import { defaultHook, jsonRes } from "../utils/openapi";
 import { jsonError } from "../utils/errors";
+import { runInBackground } from "../utils/background";
 import { summarizeErrorForLog } from "../utils/errorLog";
 import { FamilyIdParam, FamilyMemberParams } from "../schemas/common";
 
@@ -664,7 +670,11 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
   if (callerIsOwner && targetUserId === callerId) {
     // Single-member owner: `dissolveFamily` (borrow index, family record) FIRST, then pointer + token —
     // a failure leaves only an orphan pointer. See .claude/rules/backend.md → Route handler invariants.
-    await dissolveFamily(c.env.KV, familyId);
+    await dissolveFamily(
+      c.env.KV,
+      familyId,
+      rememberLeaverLoans(c, familyId, callerId),
+    );
     await revokeDepartingMemberAccess(
       c.env.KV,
       callerId,
@@ -707,7 +717,11 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
   // A removal NEVER writes an empty member list — it dissolves (#222), deleting pointer + token only when
   // the pointer names THIS family. Rationale: .claude/rules/backend.md → API Design (removal bullet).
   if (remainingMembers.length === 0) {
-    await dissolveFamily(c.env.KV, familyId);
+    await dissolveFamily(
+      c.env.KV,
+      familyId,
+      rememberLeaverLoans(c, familyId, targetUserId),
+    );
     const leaverPointer = await getMemberFamilyId(c.env.KV, targetUserId);
     if (leaverPointer === familyId) {
       await revokeDepartingMemberAccess(
@@ -721,8 +735,13 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
 
   // Borrow settlement FIRST: if it throws (500), nothing has been written and the caller can retry.
   // See `settleDepartingBorrower` and .claude/rules/backend.md → KV Key Patterns (borrow index).
+  let settlement: BorrowDepartureSettlement;
   try {
-    await settleDepartingBorrower(c.env.KV, familyId, targetUserId);
+    settlement = await settleDepartingBorrower(
+      c.env.KV,
+      familyId,
+      targetUserId,
+    );
   } catch (err) {
     // No ids in logs: familyId is the sync code, a userId resolves to it (.claude/rules/backend.md → API Design).
     console.error("BORROW_CLEANUP_FAILED", { err: summarizeErrorForLog(err) });
@@ -733,6 +752,15 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
       "Failed to clean up borrow requests; member not removed",
     );
   }
+
+  // Before any later write can fail: the index no longer holds these, so a retry could not hand them over.
+  runInBackground(
+    c,
+    rememberLoans(c.env.KV, familyId, [
+      ...settlement.loans,
+      ...settlement.dropped,
+    ]),
+  );
 
   record.members = remainingMembers;
 
@@ -1652,6 +1680,19 @@ async function unlistJoinerAfterDeletion(
   } catch {
     console.error("JOIN_RACE_MEMBER_CLEANUP_FAILED");
   }
+}
+
+/** `dissolveFamily`'s callback for a leave: remember the leaver's own loans in the background, before the index goes.
+ *  The account-deletion and create-rollback dissolves pass none. */
+function rememberLeaverLoans(
+  c: Context<{ Bindings: Env }>,
+  familyId: string,
+  leaverId: string,
+): (records: BorrowRequest[]) => void {
+  return (records) => {
+    const own = records.filter((r) => r.borrowerId === leaverId);
+    runInBackground(c, rememberLoans(c.env.KV, familyId, own));
+  };
 }
 
 /** End a departing member's access: delete `member:{userId}`, revoke every token (plus `alsoKeys`) and drop a

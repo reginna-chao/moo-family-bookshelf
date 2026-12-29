@@ -16,6 +16,7 @@ import {
   borrowNotifyTypeForStatus,
   notifyBorrowEvent,
 } from "../services/borrowNotify";
+import { rememberLoans } from "../services/borrowedBooks";
 import { runInBackground } from "../utils/background";
 import {
   readBorrowIndex,
@@ -333,7 +334,13 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
   // orphan pointer, never a PENDING ghost. Rationale: .claude/rules/backend.md → KV Key Patterns.
   await writeBorrowPointer(c.env.KV, requestId, familyId);
 
-  await writeBorrowIndex(c.env.KV, familyId, [...requests, borrowRequest]);
+  const { dropped } = await writeBorrowIndex(c.env.KV, familyId, [
+    ...requests,
+    borrowRequest,
+  ]);
+
+  // The trim can drop finished loans the lasting list does not hold yet.
+  runInBackground(c, rememberLoans(c.env.KV, familyId, dropped));
 
   // After the write, outside the response: a push failure never changes it.
   runInBackground(c, notifyBorrowEvent(c.env, ownerId, "borrow-request"));
@@ -499,7 +506,17 @@ borrowRoutes.openapi(updateBorrowRoute, async (c) => {
 
   // ONE write (the index; the pointer holds only `familyId`). The trim may evict this borrower's older
   // terminal records, never this one (newest `updatedAt`).
-  await writeBorrowIndex(c.env.KV, familyId, requests);
+  const { dropped } = await writeBorrowIndex(c.env.KV, familyId, requests);
+
+  // LENT hands over ALL of this borrower's records, which also backfills loans older than the list or missed earlier.
+  const lentRecords =
+    borrowRequest.status === BorrowStatus.LENT
+      ? requests.filter((r) => r.borrowerId === borrowRequest.borrowerId)
+      : [];
+  runInBackground(
+    c,
+    rememberLoans(c.env.KV, familyId, [...lentRecords, ...dropped]),
+  );
 
   // LENT / REJECTED tell the borrower; CANCELLED / RETURNED send nothing.
   const notifyType = borrowNotifyTypeForStatus(borrowRequest.status);

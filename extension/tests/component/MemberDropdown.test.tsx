@@ -4,10 +4,12 @@ import { useState } from "react";
 import {
   MemberDropdown,
   MemberDropdownProps,
+  BORROWED_FILTER_VALUE,
   HIDDEN_FILTER_VALUE,
   FAVORITE_FILTER_VALUE,
   type MemberFilterValue,
 } from "@/dialog/MemberDropdown";
+import { BORROWED_FILTER_LABEL } from "moo-family-bookshelf-shared/borrow/marks";
 import { familyPrefRef } from "moo-family-bookshelf-shared/familyShelf/prefRefs";
 import {
   memberFilterTrigger,
@@ -39,6 +41,7 @@ function renderDropdown(overrides: Partial<MemberDropdownProps> = {}) {
     value: "all-except-self",
     onChange: vi.fn(),
     favoriteCount: 4,
+    borrowedCount: 6,
     hiddenCount: 3,
     hiddenRefs: new Set<string>(),
     ...overrides,
@@ -59,6 +62,7 @@ function StatefulDropdown({ initial }: { initial: MemberFilterValue }) {
       value={value}
       onChange={setValue}
       favoriteCount={4}
+      borrowedCount={6}
       hiddenCount={3}
       hiddenRefs={new Set<string>()}
     />
@@ -95,8 +99,8 @@ describe("MemberDropdown", () => {
     renderDropdown();
 
     const options = within(openMenu()).getAllByRole("option");
-    // all, all-except-self, self, Alice, Bob, favorite, hidden (Carol has no books).
-    expect(options).toHaveLength(7);
+    // all, all-except-self, self, Alice, Bob, favorite, borrowed, hidden (Carol has no books).
+    expect(options).toHaveLength(8);
     for (const option of options) {
       expect(option).toHaveAttribute("type", "button");
     }
@@ -119,15 +123,16 @@ describe("MemberDropdown", () => {
     openMenu();
 
     const options = screen.getAllByRole("option");
-    // all, all-except-self, self, Alice, Bob, favorite, hidden (Carol has no books)
-    expect(options).toHaveLength(7);
+    // all, all-except-self, self, Alice, Bob, favorite, borrowed, hidden (Carol has no books)
+    expect(options).toHaveLength(8);
     expect(options[0]).toHaveTextContent("所有人的書");
     expect(options[1]).toHaveTextContent("其他家人的書");
     expect(options[2]).toHaveTextContent("自己的書");
     expect(options[3]).toHaveTextContent("Alice");
     expect(options[4]).toHaveTextContent("Bob");
     expect(options[5]).toHaveTextContent("我的最愛");
-    expect(options[6]).toHaveTextContent("隱藏的書");
+    expect(options[6]).toHaveTextContent(BORROWED_FILTER_LABEL);
+    expect(options[7]).toHaveTextContent("隱藏的書");
   });
 
   it("marks the option matching value as aria-selected", () => {
@@ -165,13 +170,13 @@ describe("MemberDropdown", () => {
     openMenu();
 
     const options = screen.getAllByRole("option");
-    // all, all-except-self, self, <fallback member>, favorite, hidden
+    // all, all-except-self, self, <fallback member>, favorite, borrowed, hidden
     expect(options[3]).toHaveTextContent("abcdefgh");
   });
 
   describe("option counts (nothing hidden)", () => {
     // Fixture totals: everyone = 2 (self) + 1 (Alice) + 2 (Bob) + 0 (Carol) = 5;
-    // others = 1 + 2 = 3; self = 2; Alice = 1; Bob = 2; favorite/hidden from props.
+    // others = 1 + 2 = 3; self = 2; Alice = 1; Bob = 2; favorite/borrowed/hidden from props.
     const cases: Array<{
       name: string;
       optionLabel: RegExp;
@@ -201,6 +206,11 @@ describe("MemberDropdown", () => {
         name: "favorite shows the favoriteCount prop",
         optionLabel: /我的最愛/,
         expected: "4",
+      },
+      {
+        name: "borrowed shows the borrowedCount prop",
+        optionLabel: new RegExp(BORROWED_FILTER_LABEL),
+        expected: "6",
       },
       {
         name: "hidden shows the hiddenCount prop",
@@ -243,6 +253,7 @@ describe("MemberDropdown", () => {
       { value: "user-self", expected: "2" },
       { value: "user-a", expected: "1" },
       { value: FAVORITE_FILTER_VALUE, expected: "4" },
+      { value: BORROWED_FILTER_VALUE, expected: "6" },
       { value: HIDDEN_FILTER_VALUE, expected: "3" },
     ])(
       "shows $expected on the trigger for $value, equal to the selected option's menu count",
@@ -289,6 +300,7 @@ describe("MemberDropdown", () => {
       { value: "user-self", expected: "篩選成員：自己的書，2 本" },
       { value: "user-a", expected: "篩選成員：Alice，1 本" },
       { value: FAVORITE_FILTER_VALUE, expected: "篩選成員：我的最愛，4 本" },
+      { value: BORROWED_FILTER_VALUE, expected: "篩選成員：借閱過，6 本" },
       { value: HIDDEN_FILTER_VALUE, expected: "篩選成員：隱藏的書，3 本" },
     ])("is exactly $expected for $value", ({ value, expected }) => {
       renderDropdown({ value });
@@ -337,6 +349,7 @@ describe("MemberDropdown", () => {
           value="all-except-self"
           onChange={vi.fn()}
           favoriteCount={4}
+          borrowedCount={6}
           hiddenCount={1}
           hiddenRefs={new Set([familyPrefRef("user-b", "b2")])}
         />,
@@ -362,8 +375,9 @@ describe("MemberDropdown", () => {
       { label: "自己的書", expected: "1" },
       { label: "Alice", expected: "1" },
       { label: "Bob", expected: "1" },
-      // Favorite / hidden come from their props, untouched by hiddenRefs.
+      // Favorite / borrowed / hidden come from their props, untouched by hiddenRefs.
       { label: "我的最愛", expected: "4" },
+      { label: BORROWED_FILTER_LABEL, expected: "6" },
       { label: "隱藏的書", expected: "2" },
     ])("leaves hidden books out of the $label count", ({ label, expected }) => {
       renderDropdown({ hiddenRefs: HIDDEN, hiddenCount: 2 });
@@ -386,6 +400,7 @@ describe("MemberDropdown", () => {
           value="all-except-self"
           onChange={vi.fn()}
           favoriteCount={4}
+          borrowedCount={6}
           hiddenCount={1}
           hiddenRefs={new Set([familyPrefRef("user-b", "b2")])}
         />,
@@ -437,6 +452,11 @@ describe("MemberDropdown", () => {
         name: "我的最愛 → favorite sentinel",
         optionLabel: /我的最愛/,
         expected: FAVORITE_FILTER_VALUE,
+      },
+      {
+        name: "借閱過 → borrowed sentinel",
+        optionLabel: new RegExp(BORROWED_FILTER_LABEL),
+        expected: BORROWED_FILTER_VALUE,
       },
       {
         name: "隱藏的書 → hidden sentinel",
@@ -507,6 +527,7 @@ describe("MemberDropdown", () => {
             value="all-except-self"
             onChange={vi.fn()}
             favoriteCount={4}
+            borrowedCount={6}
             hiddenCount={3}
             hiddenRefs={new Set<string>()}
           />

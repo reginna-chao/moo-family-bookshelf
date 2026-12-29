@@ -27,9 +27,10 @@ export function useFamilyDataInitialLoad(
   refreshMembers: () => Promise<void>,
   refreshBookshelf: () => Promise<void>,
   refreshBorrowRequests: () => Promise<void>,
+  refreshBorrowedBooks: () => Promise<void>,
   reloadSignal: number | undefined,
 ): void {
-  // Fetch on mount and on each reloadSignal change: members, then bookshelf + borrow. The refreshes
+  // Fetch on mount and on each reloadSignal change: members, then bookshelf + both borrow reads. They
   // keep "ready" instead of flashing "loading", so a post-reverification reload replaces in place.
   useEffect(() => {
     let stale = false;
@@ -40,11 +41,18 @@ export function useFamilyDataInitialLoad(
       if (stale) return;
       void refreshBookshelf();
       void refreshBorrowRequests();
+      void refreshBorrowedBooks();
     })();
     return () => {
       stale = true;
     };
-  }, [refreshMembers, refreshBookshelf, refreshBorrowRequests, reloadSignal]);
+  }, [
+    refreshMembers,
+    refreshBookshelf,
+    refreshBorrowRequests,
+    refreshBorrowedBooks,
+    reloadSignal,
+  ]);
 }
 
 export function useFamilyDataStorageSync(

@@ -26,6 +26,7 @@ import {
 import { enforceCurrentSecret } from "../services/verification";
 import { readCurrentSecretBody } from "../services/currentSecretStepUp";
 import { settleDepartingBorrower } from "../services/borrowIndex";
+import { rememberLoans } from "../services/borrowedBooks";
 import { nextRemovedUnsharedBookIds } from "../services/removedUnsharedBooks";
 import { dissolveFamily } from "../services/familyDissolve";
 import {
@@ -49,6 +50,7 @@ import { readPresentedAuth } from "../services/authRecord";
 import { deleteAccountKeys } from "../services/accountDeletion";
 import { enforcePerUserRateLimit } from "../middleware/rateLimit";
 import { defaultHook, jsonRes } from "../utils/openapi";
+import { runInBackground } from "../utils/background";
 import { summarizeErrorForLog } from "../utils/errorLog";
 import { jsonError } from "../utils/errors";
 import { UserIdParam } from "../schemas/common";
@@ -1040,7 +1042,16 @@ userRoutes.openapi(deleteUserRoute, async (c) => {
           // Borrow settlement as in family.ts's removal, but FAIL-OPEN: an account deletion has no
           // "nothing happened" answer. Rationale: .claude/rules/backend.md → KV Key Patterns (borrow index).
           try {
-            await settleDepartingBorrower(c.env.KV, familyId, userId);
+            const { dropped } = await settleDepartingBorrower(
+              c.env.KV,
+              familyId,
+              userId,
+            );
+            // Trimmed records of those who stay; the account being deleted gets no list written back.
+            runInBackground(
+              c,
+              rememberLoans(c.env.KV, familyId, dropped, { exclude: userId }),
+            );
           } catch (err) {
             console.error("BORROW_CLEANUP_FAILED", {
               err: summarizeErrorForLog(err),

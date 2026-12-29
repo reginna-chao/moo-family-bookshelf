@@ -7,6 +7,8 @@ type ViewMode = "grid" | "row";
 
 export interface FamilyShelfBookListProps {
   books: FamilyShelfBook[];
+  /** Whether a search query is active; picks the empty-list message. */
+  isFiltering: boolean;
   viewMode: ViewMode;
   userId: string;
   viewerCanLend: boolean;
@@ -22,9 +24,10 @@ export interface FamilyShelfBookListProps {
   onToggleFavorite: (ownerId: string, bookId: string) => void;
 }
 
-/** Renders the family-shelf books in either grid (BookCard) or row layout. */
+/** Renders the family-shelf books in grid (BookCard) or row layout, or an empty message. */
 export function FamilyShelfBookList({
   books,
+  isFiltering,
   viewMode,
   userId,
   viewerCanLend,
@@ -37,6 +40,15 @@ export function FamilyShelfBookList({
   onToggleFavorite,
 }: FamilyShelfBookListProps) {
   const isMobile = useIsMobile();
+
+  if (books.length === 0) {
+    return (
+      <p className="moo-shelf-status__no-books">
+        {isFiltering ? "找不到符合的書籍" : "目前篩選條件下沒有書籍"}
+      </p>
+    );
+  }
+
   const renderBook = (book: FamilyShelfBook) => {
     const ownerCanLend = memberCanLendMap.get(book.ownerId) ?? true;
     const isOwnBook = book.ownerId === userId;

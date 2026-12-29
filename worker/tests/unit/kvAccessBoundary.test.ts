@@ -248,6 +248,7 @@ describe("src/routes/** KV access boundary", () => {
       "family.ts",
       "publicShelf.ts",
       "user.ts",
+      "userBorrowedBooks.ts",
       "userNewBookDefault.ts",
       "userPush.ts",
       "userSettings.ts",
@@ -637,5 +638,45 @@ describe("push:{userId} writer set", () => {
   it("is imported by routes/userPush.ts and services/borrowNotify.ts and by nothing else", () => {
     // Equality: the account teardown deletes the key through its own accessor, never this put.
     expect(pushPutImporters(SRC_FILES)).toEqual(PUSH_WRITERS);
+  });
+});
+
+// --- (vi) borrowedbooks:{userId} stays single-writer: only `rememberLoans` puts it ---
+
+const BORROWED_BOOKS_SERVICE = "services/borrowedBooks.ts";
+
+/** Modules under `src/` that can reach `putBorrowedBooks` (named specifier or DAL wildcard). */
+function borrowedBooksPutImporters(files: ScannedFile[]): string[] {
+  return files
+    .filter(
+      (file) =>
+        specifierRe("putBorrowedBooks").test(file.source) ||
+        wildcardBindingRe("kv/borrowedBooks").test(file.source),
+    )
+    .map((file) => file.path);
+}
+
+describe("borrowedbooks:{userId} single-writer invariant", () => {
+  it("finds an injected extra importer (detector companion)", () => {
+    const injected = borrowedBooksPutImporters([
+      ...SRC_FILES,
+      {
+        path: "routes/__named__.ts",
+        source: `import { readBorrowedBooks, putBorrowedBooks } from "../kv/borrowedBooks";`,
+      },
+      {
+        path: "routes/__namespace__.ts",
+        source: `import * as dal from "../kv/borrowedBooks";`,
+      },
+    ]);
+    expect(injected).toContain("routes/__named__.ts");
+    expect(injected).toContain("routes/__namespace__.ts");
+  });
+
+  it("is imported by services/borrowedBooks.ts and by nothing else", () => {
+    // Equality: the route only reads, the account teardown only deletes.
+    expect(borrowedBooksPutImporters(SRC_FILES)).toEqual([
+      BORROWED_BOOKS_SERVICE,
+    ]);
   });
 });

@@ -1,6 +1,7 @@
 import React, { createContext, useContext } from "react";
 import type { ApiClient } from "../api/client";
 import { useFamilyShelfPrefs } from "./useFamilyShelfPrefs";
+import { useBorrowMarks } from "./useBorrowMarks";
 import type { FamilyDataState } from "./familyDataTypes";
 import {
   useFamilyDataMembersState,
@@ -109,6 +110,13 @@ export function FamilyDataProvider({
       setters: borrowSetters,
     });
 
+  const { borrowMarks, refreshBorrowedBooks } = useBorrowMarks({
+    userId,
+    apiClient,
+    borrowRequests: borrowView.borrowRequests,
+    mountedRef,
+  });
+
   const { updateMemberDisplayName, updateMember } = useFamilyDataMemberEdits(
     membersSetters.setMembers,
     bookshelfSetters.setBookshelfMembers,
@@ -120,6 +128,7 @@ export function FamilyDataProvider({
     refreshMembers,
     refreshBookshelf,
     refreshBorrowRequests,
+    refreshBorrowedBooks,
     reloadSignal,
   );
   useFamilyDataStorageSync(userId, refreshBookshelf, updateMemberDisplayName);
@@ -133,6 +142,7 @@ export function FamilyDataProvider({
     ...borrowView,
     refreshBorrowRequests,
     applyBorrowStatus,
+    borrowMarks,
     refreshMembers,
     refreshBookshelf,
     updateMemberDisplayName,

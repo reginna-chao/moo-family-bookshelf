@@ -141,6 +141,7 @@ describe("src/routes/** path-param boundary", () => {
       "family.ts",
       "publicShelf.ts",
       "user.ts",
+      "userBorrowedBooks.ts",
       "userNewBookDefault.ts",
       "userPush.ts",
       "userSettings.ts",
@@ -153,13 +154,14 @@ describe("src/routes/** path-param boundary", () => {
       file.source.includes('c.req.valid("param")'),
     ).map((file) => file.path);
 
-    // auth.ts has no path params; the other nine all read through the schema.
+    // auth.ts has no path params; the other ten all read through the schema.
     expect(readers.sort()).toEqual([
       "bookshelf.ts",
       "borrow.ts",
       "family.ts",
       "publicShelf.ts",
       "user.ts",
+      "userBorrowedBooks.ts",
       "userNewBookDefault.ts",
       "userPush.ts",
       "userSettings.ts",

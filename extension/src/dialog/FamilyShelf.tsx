@@ -1,5 +1,4 @@
 import { useState, useCallback, useMemo } from "react";
-import { BoolFlag } from "../api/client";
 import { type MemberFilterValue } from "./MemberDropdown";
 import { useSearch } from "./useSearch";
 import { useLoadMore } from "./useLoadMore";
@@ -8,26 +7,23 @@ import { filterByCategory } from "./CategoryDropdown";
 import { LoadingState } from "./LoadingState";
 import { useFamilyShelfViewMode } from "./useFamilyShelfViewMode";
 import { useBookSort } from "./useBookSort";
+import { buildMemberCanLendMap } from "moo-family-bookshelf-shared/borrow/memberCanLend";
 import { sortBooks } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import { useFamilyShelfBooks } from "./useFamilyShelfBooks";
 import { useBorrowAction } from "./useBorrowAction";
+import { BorrowFailedNotice } from "./BorrowFailedNotice";
 import { FamilyShelfBookList } from "./FamilyShelfBookList";
-import { FamilyShelfError, FamilyShelfEmpty } from "./FamilyShelfStatus";
+import {
+  FamilyShelfError,
+  FamilyShelfEmpty,
+  PrefsSyncFailedNotice,
+} from "./FamilyShelfStatus";
 import { FamilyShelfToolbar } from "./FamilyShelfToolbar";
 
 export interface FamilyShelfProps {
   userId: string;
   /** Items shown per page in the family shelf list. Injectable for tests; production uses the default. */
   pageSize?: number;
-}
-
-/** Subtle, non-blocking banner shown when a prefs flush fails; auto-clears on next success. */
-function PrefsSyncFailedNotice() {
-  return (
-    <div role="status" className="moo-prefs-sync-notice">
-      ⚠️ 收藏與隱藏暫時無法同步。再按一次可重試，重新整理會失去未存的變更。
-    </div>
-  );
 }
 
 export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
@@ -40,6 +36,7 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
     members: familyMembers,
     borrowRequests,
     refreshBorrowRequests,
+    borrowMarks,
     apiClient,
     familyId,
     hiddenRefs,
@@ -57,17 +54,23 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
   const { viewMode, setViewMode } = useFamilyShelfViewMode();
   const { sort, setSort } = useBookSort("family");
 
-  const { memberFilteredBooks, totalBooks, favoriteCount, hiddenCount } =
-    useFamilyShelfBooks({
-      members,
-      filterMember,
-      userId,
-      updatedBookIds,
-      hiddenRefs,
-      isHidden,
-      favoriteRefs,
-      isFavorite,
-    });
+  const {
+    memberFilteredBooks,
+    totalBooks,
+    favoriteCount,
+    borrowedCount,
+    hiddenCount,
+  } = useFamilyShelfBooks({
+    members,
+    filterMember,
+    userId,
+    updatedBookIds,
+    hiddenRefs,
+    isHidden,
+    favoriteRefs,
+    isFavorite,
+    borrowMarks,
+  });
 
   const categoryFilteredBooks = filterByCategory(
     memberFilteredBooks,
@@ -105,14 +108,10 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
     [resetSearch, resetLoadMore],
   );
 
-  const memberCanLendMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    for (const m of familyMembers) {
-      // canLend missing/undefined treated as TRUE (backward-compat)
-      map.set(m.userId, m.canLend !== BoolFlag.FALSE);
-    }
-    return map;
-  }, [familyMembers]);
+  const memberCanLendMap = useMemo(
+    () => buildMemberCanLendMap(familyMembers),
+    [familyMembers],
+  );
 
   const viewerCanLend = memberCanLendMap.get(userId) ?? true;
 
@@ -154,6 +153,7 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
         filterMember={filterMember}
         onMemberFilterChange={handleMemberFilterChange}
         favoriteCount={favoriteCount}
+        borrowedCount={borrowedCount}
         hiddenCount={hiddenCount}
         hiddenRefs={hiddenRefs}
         sort={sort}
@@ -174,20 +174,11 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
 
       {prefsSyncFailed && <PrefsSyncFailedNotice />}
 
-      {/* key = the attempt counter: an identical repeat failure would reuse the node and keep
-          role="alert" silent; a new key re-mounts the live region so it speaks. */}
-      {borrowFailureText !== "" && (
-        <div
-          key={borrowFailureKey}
-          role="alert"
-          className="moo-borrow-failed-notice"
-        >
-          {borrowFailureText}
-        </div>
-      )}
+      <BorrowFailedNotice text={borrowFailureText} attempt={borrowFailureKey} />
 
       <FamilyShelfBookList
         books={visibleBooks}
+        isFiltering={isFiltering}
         viewMode={viewMode}
         userId={userId}
         viewerCanLend={viewerCanLend}

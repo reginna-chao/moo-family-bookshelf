@@ -10,11 +10,16 @@ import React, {
 import { BoolFlag, BorrowStatus, type GetOptions } from "@/api/client";
 import type {
   ApiClient,
-  BookEntry,
   BorrowRequest,
   FamilyMember,
   FamilyBookshelf,
 } from "@/api/client";
+import type {
+  BorrowLoadState,
+  FamilyDataState,
+  LoadState,
+  MemberBooks,
+} from "./familyDataTypes";
 import {
   seenKey,
   chipsKey,
@@ -29,75 +34,10 @@ import {
   type BookshelfChipsRecord,
 } from "moo-family-bookshelf-shared/familyShelf/updateTracking";
 import { useFamilyShelfPrefs } from "./useFamilyShelfPrefs";
+import { useBorrowMarks } from "./useBorrowMarks";
 import { safeErrorText } from "moo-family-bookshelf-shared/api/safeErrorText";
 
-/** Member bookshelf for family shelf display */
-export interface MemberBooks {
-  userId: string;
-  displayName: string;
-  books: BookEntry[];
-}
-
-type LoadState = "loading" | "ready" | "error";
-type BorrowLoadState = "idle" | "loading" | "loaded" | "error";
-
-interface FamilyDataState {
-  /** Identity / API access — exposed for borrow flow consumers. */
-  familyId: string;
-  userId: string;
-  apiClient: ApiClient;
-
-  /** Family members list from getFamilyMembers */
-  members: FamilyMember[];
-  ownerId: string;
-  membersState: LoadState;
-  membersError: string;
-  familyEndpoint: string | undefined;
-
-  /** Decrypted bookshelf data from getFamilyBookshelf */
-  bookshelfMembers: MemberBooks[];
-  bookshelfState: LoadState;
-  bookshelfError: string;
-
-  /** Borrow requests list (v1.1.0) */
-  borrowRequests: BorrowRequest[];
-  borrowRequestsState: BorrowLoadState;
-  borrowRequestsError: string | null;
-  refreshBorrowRequests: (opts?: GetOptions) => Promise<void>;
-  /** Set a request's status locally after a successful PATCH instead of re-fetching, so a stale
-   *  KV read-after-write cannot roll the confirmed state back. */
-  applyBorrowStatus: (requestId: string, status: BorrowStatus) => void;
-  /** Count of incoming PENDING requests for the current user (drives borrow tab badge). */
-  incomingPendingCount: number;
-
-  /** Refresh functions for child components */
-  refreshMembers: () => Promise<void>;
-  refreshBookshelf: () => Promise<void>;
-  /** Update a member's display name locally (optimistic) */
-  updateMemberDisplayName: (userId: string, displayName: string) => void;
-  /** Set of bookIds with "更新" chip (fresh + unexpired chips) */
-  updatedBookIds: Set<string>;
-  /** Whether there are unseen bookshelf updates (drives red dot) */
-  hasBookshelfUpdates: boolean;
-  /** Mark current bookshelf as seen: clears red dot, preserves chips for 24h */
-  markBookshelfSeen: () => void;
-
-  /** Viewer-private family-shelf hidden refs (v1.5.0). */
-  hiddenRefs: Set<string>;
-  /** Whether a given copy-scoped card is hidden by the viewer. */
-  isHidden: (ownerId: string, bookId: string) => boolean;
-  /** Toggle a card's hidden state (optimistic + debounced server flush). */
-  toggleHidden: (ownerId: string, bookId: string) => void;
-
-  /** Viewer-private family-shelf favorite refs (v1.5.0). */
-  favoriteRefs: Set<string>;
-  /** Whether a given copy-scoped card is favorited by the viewer. */
-  isFavorite: (ownerId: string, bookId: string) => boolean;
-  /** Toggle a card's favorite state (optimistic + debounced server flush). */
-  toggleFavorite: (ownerId: string, bookId: string) => void;
-  /** True when the latest prefs flush failed; changes stay staged locally. */
-  prefsSyncFailed: boolean;
-}
+export type { MemberBooks } from "./familyDataTypes";
 
 const FamilyDataContext = createContext<FamilyDataState | null>(null);
 
@@ -316,6 +256,13 @@ export function FamilyDataProvider({
     return count;
   }, [borrowRequests, userId]);
 
+  const { borrowMarks, refreshBorrowedBooks } = useBorrowMarks({
+    userId,
+    apiClient,
+    borrowRequests,
+    mountedRef,
+  });
+
   const updateMemberDisplayName = useCallback(
     (targetUserId: string, displayName: string) => {
       setMembers((prev) =>
@@ -357,14 +304,20 @@ export function FamilyDataProvider({
     setFreshUpdateBookIds(new Set());
   }, [userId]);
 
-  // Fetch on mount: members first, then bookshelf + borrow requests
+  // Fetch on mount: members first, then bookshelf + borrow requests + remembered borrows
   useEffect(() => {
     void (async () => {
       await refreshMembers();
       void refreshBookshelf();
       void refreshBorrowRequests();
+      void refreshBorrowedBooks();
     })();
-  }, [refreshMembers, refreshBookshelf, refreshBorrowRequests]);
+  }, [
+    refreshMembers,
+    refreshBookshelf,
+    refreshBorrowRequests,
+    refreshBorrowedBooks,
+  ]);
 
   const value = useMemo<FamilyDataState>(
     () => ({
@@ -385,6 +338,7 @@ export function FamilyDataProvider({
       refreshBorrowRequests,
       applyBorrowStatus,
       incomingPendingCount,
+      borrowMarks,
       refreshMembers,
       refreshBookshelf,
       updateMemberDisplayName,
@@ -417,6 +371,7 @@ export function FamilyDataProvider({
       refreshBorrowRequests,
       applyBorrowStatus,
       incomingPendingCount,
+      borrowMarks,
       refreshMembers,
       refreshBookshelf,
       updateMemberDisplayName,

@@ -68,6 +68,7 @@ const EXPECTED_OPTION_LABELS = [
   "自己的書",
   "小明",
   "我的最愛",
+  "借閱過",
   "隱藏的書",
 ];
 
@@ -279,6 +280,7 @@ describe("MemberDropdown duplicate-key detector", () => {
         value="all-except-self"
         onChange={vi.fn()}
         favoriteCount={0}
+        borrowedCount={0}
         hiddenCount={0}
         hiddenRefs={new Set<string>()}
       />,

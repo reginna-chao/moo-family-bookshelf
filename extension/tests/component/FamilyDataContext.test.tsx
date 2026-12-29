@@ -181,9 +181,11 @@ describe("FamilyDataProvider reloadSignal", () => {
           answers.push(resolve);
         }),
     );
+    const getBorrowedBooks = vi.fn().mockResolvedValue({ data: [] });
     const apiClient = createMockApiClient({
       getFamilyMembers:
         getFamilyMembers as unknown as ApiClient["getFamilyMembers"],
+      borrowedBooks: { get: getBorrowedBooks },
     });
 
     const { rerender } = renderProvider(apiClient, 0);
@@ -206,6 +208,7 @@ describe("FamilyDataProvider reloadSignal", () => {
     });
     expect(apiClient.getFamilyBookshelf).not.toHaveBeenCalled();
     expect(apiClient.listBorrowRequests).not.toHaveBeenCalled();
+    expect(getBorrowedBooks).not.toHaveBeenCalled();
 
     await act(async () => {
       answers[1]?.(membersOk);
@@ -214,6 +217,7 @@ describe("FamilyDataProvider reloadSignal", () => {
       expect(screen.getByTestId("bookshelf-state")).toHaveTextContent("ready");
     });
     expect(apiClient.getFamilyBookshelf).toHaveBeenCalledTimes(1);
+    expect(getBorrowedBooks).toHaveBeenCalledTimes(1);
     expect(apiClient.listBorrowRequests).toHaveBeenCalledTimes(1);
   });
 

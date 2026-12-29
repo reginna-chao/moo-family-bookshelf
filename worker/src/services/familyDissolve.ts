@@ -1,6 +1,7 @@
 /** Family dissolve (sole-member owner or last listed member leaving / deleting their account), shared by
  *  routes/family.ts and routes/user.ts; HTTP-agnostic. Layering: .claude/rules/backend.md → Project Structure. */
 import { deleteFamilyRecord } from "../kv/families";
+import type { BorrowRequest } from "../kv/schema";
 import { deleteBorrowIndex } from "./borrowIndex";
 import { summarizeErrorForLog } from "../utils/errorLog";
 
@@ -24,6 +25,11 @@ import { summarizeErrorForLog } from "../utils/errorLog";
  * outlives the family as a permanent orphan — the reclaim gap the departure
  * purge closes on the other side.
  *
+ * `onBorrowRecords` is forwarded to `deleteBorrowIndex`, which hands over the
+ * records before deleting anything; it must not throw. It is not called when the
+ * index is absent or its read fails (accepted: cleanup must not block a
+ * dissolve, docs/architecture.md → 已接受的殘餘風險).
+ *
  * Side effects: the borrow-index deletes (see `deleteBorrowIndex`; a throw is
  * logged as `BORROW_INDEX_DELETE_FAILED` and swallowed), then one KV delete. A
  * throw from the family delete propagates.
@@ -31,9 +37,10 @@ import { summarizeErrorForLog } from "../utils/errorLog";
 export async function dissolveFamily(
   kv: KVNamespace,
   familyId: string,
+  onBorrowRecords?: (records: BorrowRequest[]) => void,
 ): Promise<void> {
   try {
-    await deleteBorrowIndex(kv, familyId);
+    await deleteBorrowIndex(kv, familyId, onBorrowRecords);
   } catch (err) {
     console.error("BORROW_INDEX_DELETE_FAILED", {
       err: summarizeErrorForLog(err),

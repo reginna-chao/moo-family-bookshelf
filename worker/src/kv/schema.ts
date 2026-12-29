@@ -118,6 +118,20 @@ export { BORROW_HISTORY_KEEP } from "moo-family-bookshelf-shared/borrow/history"
  */
 export const BORROW_MAX_PENDING_PER_BORROWER = 20;
 
+/**
+ * `borrowedbooks:{userId}` — real ids of the books this account has borrowed,
+ * oldest first. Persistent, no TTL; tied to the user, not the family, and
+ * deleted with the account. Written in the background by `rememberLoans`
+ * (`services/borrowedBooks.ts`), because the family index keeps only the newest
+ * `BORROW_HISTORY_KEEP` finished records and drops a leaver's.
+ */
+export interface BorrowedBooksRecord {
+  bookIds: string[];
+}
+
+/** Cap on `BorrowedBooksRecord.bookIds`, first remembered dropped first; at ≤ 35 bytes per id the value stays ≤ ~70KB. */
+export const MAX_BORROWED_BOOK_IDS = 2000;
+
 export const kvKeys = {
   user: (userId: string) => `user:${userId}`,
   family: (familyId: string) => `family:${familyId}`,
@@ -140,6 +154,7 @@ export const kvKeys = {
   qrToken: (token: string) => `qr:${token}`,
   borrow: (requestId: string) => `borrow:${requestId}`,
   borrowsByFamily: (familyId: string) => `borrows:family:${familyId}`,
+  borrowedBooks: (userId: string) => `borrowedbooks:${userId}`,
   publicShelves: (userId: string) => `publicshelves:${userId}`,
   newBookDefault: (userId: string) => `newbookdefault:${userId}`,
   accountSettings: (userId: string) => `settings:${userId}`,

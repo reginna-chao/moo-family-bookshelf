@@ -6,7 +6,6 @@ import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import {
   sanitizeFamilyBookshelfText,
   sanitizeFamilyGroupText,
-  sanitizeMemberText,
   sanitizePersonalBooksText,
   sanitizePublicShelfListText,
   sanitizePublicShelfResultText,
@@ -16,13 +15,13 @@ import {
   sanitizeIssuedFamilyGroup,
 } from "moo-family-bookshelf-shared/api/issuedCredentials";
 import { accountSettingsApi } from "moo-family-bookshelf-shared/api/accountSettings";
-import { BoolFlag, ApiError } from "moo-family-bookshelf-shared/api/types";
+import { borrowedBooksApi } from "moo-family-bookshelf-shared/borrow/borrowedBooks";
+import { BoolFlag } from "moo-family-bookshelf-shared/api/types";
 import type {
   ApiResponse,
   BookEntry,
   FamilyBookshelf,
   FamilyGroup,
-  FamilyMember,
   LookupResult,
   MemberSettingsPayload,
   PersonalBooks,
@@ -36,10 +35,7 @@ import type {
 } from "moo-family-bookshelf-shared/api/types";
 import { BorrowStatus } from "moo-family-bookshelf-shared/borrow/types";
 import type { CreateBorrowPayload } from "moo-family-bookshelf-shared/borrow/types";
-import {
-  sanitizeFamilyMember,
-  sanitizeFamilyMembersResponse,
-} from "moo-family-bookshelf-shared/api/memberValidation";
+import { sanitizeFamilyMembersResponse } from "moo-family-bookshelf-shared/api/memberValidation";
 import { sanitizeFamilyBookshelfResponse } from "moo-family-bookshelf-shared/api/bookshelfValidation";
 import { sanitizePersonalBooksResponse } from "moo-family-bookshelf-shared/api/personalBooksValidation";
 import { sanitizeVerifyInfoResponse } from "moo-family-bookshelf-shared/api/verifyValidation";
@@ -50,6 +46,7 @@ import { DEFAULT_API_ENDPOINT } from "../constants";
 import { borrowRequestApi } from "./borrowRequestApi";
 import { sanitizeEnvelope, unwrap, unwrapVoid } from "./envelopeHelpers";
 import { bindHttpVerbs } from "./httpVerbs";
+import { patchMemberSettings } from "./memberSettingsApi";
 import { pushSubscriptionApi } from "./pushSubscriptionApi";
 import { fetchPublicShelf } from "./publicShelfFetch";
 import { ApiTransport, type GetOptions } from "./transport";
@@ -74,12 +71,15 @@ export { validateEndpointUrl };
  * Re-exported here because every existing importer reaches for these names
  * through the API client — new code outside `api/` should import the shared
  * modules directly rather than routing through this file. `BoolFlag`,
- * `ApiError` and the `import type` list above are imported as real bindings
- * because this file's methods use them; the rest are plain re-exports, the
- * type-only ones listed in `./clientTypes`.
+ * `BorrowStatus` and the `import type` lists above are imported as real
+ * bindings because this file's methods use them; the rest are plain re-exports,
+ * the type-only ones listed in `./clientTypes`.
  */
-export { BoolFlag, BorrowStatus, ApiError };
-export { PERSONAL_BOOKS_SCHEMA_VERSION } from "moo-family-bookshelf-shared/api/types";
+export { BoolFlag, BorrowStatus };
+export {
+  ApiError,
+  PERSONAL_BOOKS_SCHEMA_VERSION,
+} from "moo-family-bookshelf-shared/api/types";
 export type * from "./clientTypes";
 /** Not a wire type: the options `listBorrowRequests` takes (defined in `./transport`). */
 export type { GetOptions };
@@ -154,6 +154,9 @@ export class ApiClient {
 
   /** Account settings (#460); `shared/api/accountSettings` validates both replies. */
   readonly accountSettings = accountSettingsApi(this.http);
+
+  /** Ids this account has borrowed; `shared/borrow/borrowedBooks` validates the reply. */
+  readonly borrowedBooks = borrowedBooksApi(this.http);
 
   /** Borrow-notification subscription of this device (PWA only); see `./pushSubscriptionApi`. */
   readonly push = pushSubscriptionApi(this.http);
@@ -351,27 +354,13 @@ export class ApiClient {
     return this.borrow.updateStatus(requestId, status);
   }
 
-  /** Read as `unknown` until `sanitizeFamilyMember` checks it (`unwrap` first); an unusable payload
-   *  throws, which every caller catches. See docs/architecture.md → API client 的回應處理. */
-  async updateMemberSettings(
+  /** The request and its reply check live in `./memberSettingsApi`; an unusable payload throws. */
+  updateMemberSettings(
     familyId: string,
     uid: string,
     settings: MemberSettingsPayload,
-  ): Promise<FamilyMember> {
-    const res = await this.http.patch<unknown>(
-      `/api/family/${familyId}/member/${uid}`,
-      settings,
-    );
-    const member = sanitizeFamilyMember(unwrap(res));
-    if (member === null) {
-      throw new ApiError(
-        "INVALID_RESPONSE",
-        "response is not a valid family member",
-      );
-    }
-    // Same two layers, same order as `getFamilyMembers`: the structural rebuild above, then the text
-    // layer on the surviving record's declared-string fields.
-    return sanitizeRecord(member, sanitizeMemberText);
+  ) {
+    return patchMemberSettings(this.http, familyId, uid, settings);
   }
 
   // --- Verification ---

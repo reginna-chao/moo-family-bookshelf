@@ -160,6 +160,14 @@ const TWINS: TwinPair[] = [
       "It reads each app's own import.meta.env.MODE, so it stays per app, but the Vite-mode → local / dev / prod mapping must agree: a drift makes one app treat a build as a different environment than the other does. Apply the same edit to both files.",
   },
   {
+    what: "the borrow-marks hook",
+    extension: "extension/src/dialog/useBorrowMarks.ts",
+    pwa: "pwa/src/hooks/useBorrowMarks.ts",
+    marker: "export function useBorrowMarks({",
+    stake:
+      "The marking rules already live in shared/src/borrow/marks.ts; these twins only read the remembered ids and merge them with the live requests, so a drift makes one app show other 借閱中 / 借閱過 marks, or report a failed read the other keeps silent. Apply the same edit to both files.",
+  },
+  {
     what: "the sync-code @host test fixtures",
     extension: "extension/tests/helpers/syncCodeHostFixtures.ts",
     pwa: "pwa/tests/helpers/syncCodeHostFixtures.ts",

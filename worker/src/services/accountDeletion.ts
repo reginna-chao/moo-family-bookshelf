@@ -10,6 +10,7 @@ import {
   putAccountDeletedMark,
 } from "../kv/auth";
 import { deleteAccountSettings } from "../kv/accountSettings";
+import { deleteBorrowedBooks } from "../kv/borrowedBooks";
 import { deleteMemberFamilyId } from "../kv/families";
 import { deleteNewBookDefault } from "../kv/newBookDefault";
 import { deletePushSubscriptions } from "../kv/pushSubscriptions";
@@ -117,11 +118,11 @@ async function deleteShelfList(
 
 /**
  * Delete one account's keys in sequential stages, each awaited before the next: the
- * deleting mark → public snapshots → `user:` / `newbookdefault:` / `settings:` / `push:` / `otp:` → late
- * snapshots and `publicshelves:` → other tokens → `member:` → deleted mark → `auth:` →
- * `verify:` → presented `token:` and its index. Stages throw on a KV failure and leave
- * the later keys in place, except the two fail-open ones: the deleted mark and the index
- * deletes. The deleting mark is never cleared here: once written the deletion always
+ * deleting mark → public snapshots → `user:` / `newbookdefault:` / `settings:` /
+ * `borrowedbooks:` / `push:` / `otp:` → late snapshots and `publicshelves:` → other
+ * tokens → `member:` → deleted mark → `auth:` → `verify:` → presented `token:` and its
+ * index. Stages throw on a KV failure and leave the later keys in place, except the two
+ * fail-open ones: the deleted mark and the index deletes. The deleting mark is never cleared here: once written the deletion always
  * finishes, by the owner's retry or by the sweep (#468). Reads the previous mark, the
  * shelf list and the token index (callers hand in the rest) and answers nothing: the
  * route owns the response.
@@ -141,6 +142,7 @@ export async function deleteAccountKeys(
     deleteUserBooksRecord(kv, userId),
     deleteNewBookDefault(kv, userId),
     deleteAccountSettings(kv, userId),
+    deleteBorrowedBooks(kv, userId),
     deletePushSubscriptions(kv, userId),
     deleteOtpRecord(kv, userId),
   ]);
@@ -218,6 +220,7 @@ async function wipePersonalKeys(
       deleteIfPresent(kv, kvKeys.user(userId)),
       deleteIfPresent(kv, kvKeys.newBookDefault(userId)),
       deleteIfPresent(kv, kvKeys.accountSettings(userId)),
+      deleteIfPresent(kv, kvKeys.borrowedBooks(userId)),
       deleteIfPresent(kv, kvKeys.pushSubscriptions(userId)),
       deleteIfPresent(kv, kvKeys.otp(userId)),
       deleteIfPresent(kv, kvKeys.member(userId)),
@@ -315,7 +318,8 @@ async function authForWipe(
 /**
  * Remove whatever an in-flight write put back after a deletion started (#468): public
  * snapshots (the mark's tokens and the current list), `user:`, `publicshelves:`,
- * `newbookdefault:`, `settings:`, `push:`, `otp:`, `member:`, then every token, then `auth:`, then `verify:`.
+ * `newbookdefault:`, `settings:`, `borrowedbooks:`, `push:`, `otp:`, `member:`, then
+ * every token, then `auth:`, then `verify:`.
  * Every key is read first and deleted only when present, except a `token:` key, whose
  * delete follows its deleted mark. One key's failure does not stop the others, because
  * KV's one-write-per-second limit on a key is likely here. Three skips keep what the next

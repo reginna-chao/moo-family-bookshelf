@@ -12,6 +12,7 @@ import {
 // The option model moved to ./memberFilterOptions; re-exported so existing
 // importers of "./MemberDropdown" / "@/dialog/MemberDropdown" keep working.
 export {
+  BORROWED_FILTER_VALUE,
   HIDDEN_FILTER_VALUE,
   FAVORITE_FILTER_VALUE,
   type MemberFilterValue,
@@ -24,6 +25,8 @@ export interface MemberDropdownProps {
   onChange: (value: MemberFilterValue) => void;
   /** Total favorited shared cards across everyone (from useFamilyShelfBooks). */
   favoriteCount: number;
+  /** Total shared cards carrying the viewer's borrow mark (from useFamilyShelfBooks). */
+  borrowedCount: number;
   /** Total hidden shared cards across everyone (from useFamilyShelfBooks). */
   hiddenCount: number;
   /** Viewer's hidden refs; member-scope counts leave these books out. */
@@ -41,6 +44,7 @@ export function MemberDropdown({
   value,
   onChange,
   favoriteCount,
+  borrowedCount,
   hiddenCount,
   hiddenRefs,
 }: MemberDropdownProps) {
@@ -50,8 +54,16 @@ export function MemberDropdown({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const options = useMemo(
-    () => buildOptions(members, userId, favoriteCount, hiddenCount, hiddenRefs),
-    [members, userId, favoriteCount, hiddenCount, hiddenRefs],
+    () =>
+      buildOptions(
+        members,
+        userId,
+        favoriteCount,
+        borrowedCount,
+        hiddenCount,
+        hiddenRefs,
+      ),
+    [members, userId, favoriteCount, borrowedCount, hiddenCount, hiddenRefs],
   );
   const current = options.find((o) => o.value === value) ?? options[0];
 

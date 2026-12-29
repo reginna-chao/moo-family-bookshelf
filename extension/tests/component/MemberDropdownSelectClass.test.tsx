@@ -32,6 +32,7 @@ const baseProps = {
   value: "all" as const,
   onChange: vi.fn(),
   favoriteCount: 0,
+  borrowedCount: 0,
   hiddenCount: 0,
   hiddenRefs: new Set<string>(),
 };

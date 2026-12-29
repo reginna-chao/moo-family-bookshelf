@@ -50,6 +50,19 @@
  *   (the orphan settle path reads nothing extra), and AFTER the parallel pair,
  *   which is why it is LAST in `getKeys()` below.
  *
+ * - `member:{borrowerId}` + `borrowedbooks:{borrowerId}` — 1 get each, plus 1
+ *   put on the second (`rememberLoans`, services/borrowedBooks.ts, run through
+ *   `runInBackground`). A PATCH to LENT adds the book to the borrower's lasting
+ *   list; the pointer read stops the write for a deleted account a stale
+ *   `family:{id}` still lists. The put is skipped when the id is already on the
+ *   list (second case below: 8 reads, 1 write). They run after the response, so
+ *   they appear in no `kv_ops` line, but KV still bills them.
+ *
+ * FOREGROUND vs BACKGROUND. The background task and `accountDeletionGuard` run
+ * concurrently, so how their reads interleave is not a property of the design.
+ * The two groups are asserted apart, each in exact order; every key belongs to
+ * exactly one of them (borrower USER1, caller USER2), so nothing escapes both.
+ *
  * THE +1 READ IS DELIBERATE, and it is #160 item 2's price. This handler
  * pays a pointer read and then an index read where it used to pay one,
  * because the record moved into the index. That is bought on purpose: `GET
@@ -88,12 +101,17 @@
  * delete — `writeBorrowIndex` drops the pointers of terminal records evicted
  * past BORROW_HISTORY_KEEP, which tests/integration/borrowIndexMigration.test.ts
  * covers — but a 1-entry index is nowhere near the cap.
+ *
+ * THE SEED'S BOOK ID IS REAL-SHAPED (15 digits) on purpose: `rememberLoans`
+ * ignores anything else, and would then cost nothing here while costing two
+ * reads and a write in production.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import app from "../../../src/index";
 import { createMockKV } from "../../helpers/mockKv";
 import { watchKvOps } from "../../helpers/kvOps";
 import { createRateLimitBindings } from "../../helpers/rateLimitBindings";
+import { createExecutionCtx } from "../../helpers/push";
 import { seedAuthToken } from "../../helpers/auth";
 import { hashAuthToken } from "../../../src/utils/crypto";
 import {
@@ -113,6 +131,11 @@ const PATH = `/api/borrow/${REQUEST_ID}`;
 /** Unique per file so the per-IP counter cannot be shared with another suite. */
 const CALLER_IP = "10.0.0.4";
 const PINNED_NOW = Date.parse("2026-03-01T12:00:00.000Z");
+/** A real-shaped id. See the header → "THE SEED'S BOOK ID IS REAL-SHAPED". */
+const BOOK_ID = "210439468000101";
+/** The background task's keys. See the header → "FOREGROUND vs BACKGROUND". */
+const BACKGROUND_KEYS = [kvKeys.member(USER1), kvKeys.borrowedBooks(USER1)];
+const isBackground = (key: string): boolean => BACKGROUND_KEYS.includes(key);
 
 let kv: KVNamespace;
 
@@ -139,7 +162,7 @@ async function seedPendingBorrow(): Promise<string> {
     borrowerId: USER1,
     borrowerName: "Alice",
     ownerId: USER2,
-    bookId: "book-1",
+    bookId: BOOK_ID,
     bookTitle: "Book 1",
     bookAuthor: "Author",
     bookCoverUrl: "",
@@ -154,9 +177,10 @@ async function seedPendingBorrow(): Promise<string> {
   return seedAuthToken(kv, USER2);
 }
 
-/** The measured request plus the binding calls it made. */
+/** The measured request, its background work finished, plus the binding calls it made. */
 async function measuredRequest(token: string) {
   const { bindings, calls } = createRateLimitBindings();
+  const { ctx, settle } = createExecutionCtx();
   const res = await app.request(
     PATH,
     {
@@ -169,7 +193,9 @@ async function measuredRequest(token: string) {
       body: JSON.stringify({ status: BorrowStatus.LENT }),
     },
     { KV: kv, ...bindings },
+    ctx,
   );
+  await settle();
   return { res, calls };
 }
 
@@ -186,7 +212,7 @@ afterEach(() => {
 });
 
 describe("KV budget: PATCH /api/borrow/:requestId", () => {
-  it("performs exactly 6 KV reads and 1 KV write for a PENDING to LENT update", async () => {
+  it("performs exactly 8 KV reads and 2 KV writes for a PENDING to LENT update, 2 and 1 of them in the background", async () => {
     const token = await seedPendingBorrow();
 
     const ops = watchKvOps(kv);
@@ -194,7 +220,12 @@ describe("KV budget: PATCH /api/borrow/:requestId", () => {
 
     expect(res.status).toBe(200);
 
-    expect(ops.getKeys()).toEqual([
+    expect(ops.getKeys().filter(isBackground)).toEqual([
+      // `rememberLoans`: the borrower's pointer first, then their list
+      kvKeys.member(USER1),
+      kvKeys.borrowedBooks(USER1),
+    ]);
+    expect(ops.getKeys().filter((key) => !isBackground(key))).toEqual([
       // auth middleware, `authMiddleware`
       kvKeys.authToken(await hashAuthToken(token)),
       // handler, `readBorrowPointer` — the pointer, read for its `familyId` only
@@ -215,6 +246,8 @@ describe("KV budget: PATCH /api/borrow/:requestId", () => {
       // handler, `writeBorrowIndex` — the index with the updated record; the pointer
       // (only `familyId`, which a status change cannot alter) is NOT rewritten.
       kvKeys.borrowsByFamily(FAMILY_ID),
+      // `rememberLoans`, background: the borrower's list with the lent book
+      kvKeys.borrowedBooks(USER1),
     ]);
 
     // Removes nothing: a 1-entry index is nowhere near the cap.
@@ -230,5 +263,20 @@ describe("KV budget: PATCH /api/borrow/:requestId", () => {
         key: `ratelimit:user:borrow-update:${USER2}`,
       },
     ]);
+  });
+
+  it("saves the background write when the book is already on the borrower's list", async () => {
+    const token = await seedPendingBorrow();
+    await kv.put(
+      kvKeys.borrowedBooks(USER1),
+      JSON.stringify({ bookIds: [BOOK_ID] }),
+    );
+
+    const ops = watchKvOps(kv);
+    const { res } = await measuredRequest(token);
+
+    expect(res.status).toBe(200);
+    expect(ops.getKeys()).toHaveLength(8);
+    expect(ops.putKeys()).toEqual([kvKeys.borrowsByFamily(FAMILY_ID)]);
   });
 });
