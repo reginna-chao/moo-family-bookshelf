@@ -3694,6 +3694,10 @@
   margin-bottom: 12px;
 }
 
+.moo-public-share__list-notice {
+  margin-bottom: 12px;
+}
+
 .moo-public-share__warn > svg,
 .moo-public-share__ok > svg {
   flex-shrink: 0;

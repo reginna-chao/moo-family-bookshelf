@@ -14,6 +14,8 @@ export interface PublicShelfDraft extends PublicShelfSnapshot {
   /** Fields sent by saves whose outcome is unknown. The server may hold those values, so these fields
    *  are unsaved whatever the draft says, until a reply carries the shelf. */
   unconfirmed?: PublicShelfUpdate;
+  /** The shelf no longer exists, so nothing can be unsaved. */
+  gone?: boolean;
 }
 
 /** The title / expiry difference to send, not the whole `PUT .../public-shelf/:shelfId` body — that is
@@ -54,12 +56,13 @@ export function hasDivergentFields(
 }
 
 /** The title / expiry saves still to send, or `null`: every field that differs from the stored shelf or
- *  is unconfirmed, except an expired shelf's expiry, which waits for its reopen. */
+ *  is unconfirmed, except an expired shelf's expiry, which waits for its reopen. A gone shelf has none. */
 export function unsavedFields(
   shelf: PublicShelfSnapshot & { expiresAt: number | null },
   draft: PublicShelfDraft,
   now: number,
 ): PublicShelfUpdate | null {
+  if (draft.gone) return null;
   const expired = isShelfExpired(shelf, now);
   const days = expired ? shelf.expiresDays : draft.expiresDays;
   const body = divergentFields(shelf, draft.title, days);
@@ -86,4 +89,14 @@ export function reconcileTitle(
 ): string {
   if (sent === undefined || current !== sent) return current;
   return stored;
+}
+
+/** The draft once a write is confirmed: `stored` is the shelf in its reply, so it exists and nothing stays unconfirmed. */
+export function confirmedDraft(
+  draft: PublicShelfDraft,
+  sent: PublicShelfUpdate,
+  stored: PublicShelfSnapshot,
+): PublicShelfDraft {
+  const title = reconcileTitle(draft.title, sent.title, stored.title);
+  return { ...draft, title, unconfirmed: undefined, gone: undefined };
 }

@@ -33,7 +33,8 @@ import {
 /**
  * PublicShareDialog: its screens (list, create, edit, picker) driven end to end against a stateful
  * stand-in for the API. The write order and the leave-the-screen rules are in
- * `PublicShareDialog.writeSync.test.tsx`, the edit screen's own rules in `PublicShareEdit.test.tsx`.
+ * `PublicShareDialog.writeSync.test.tsx`, writes of unknown outcome and the re-read of the list in
+ * `PublicShareDialog.recheck.test.tsx`, the edit screen's own rules in `PublicShareEdit.test.tsx`.
  *
  * Fake timers run in every case, so `findBy*` / `waitFor` are forbidden here: they would poll a frozen
  * clock. `settle()` flushes effects and replies, `settle(ms)` also lets time pass. The write queue is
@@ -962,7 +963,7 @@ describe("PublicShareDialog · creating a shelf", () => {
     expect(button("返回書單列表")).toHaveAttribute("aria-disabled", "true");
     expect(button("返回書單列表")).toHaveFocus();
 
-    await write.fail(new ApiError("KV_WRITE_FAILED", "boom"));
+    await write.fail(new ApiError("INVALID_PAYLOAD", "refused"));
     expectScreen("建立書單");
     expect(screen.getByRole("alert")).toHaveTextContent("建立失敗");
     expect(button("返回書單列表")).not.toHaveAttribute("aria-disabled");
@@ -1055,7 +1056,7 @@ describe("PublicShareDialog · refused writes never advance the UI", () => {
     it.each([
       { code: "FORBIDDEN", detail: "not your shelf" },
       { code: "SHELF_NOT_FOUND", detail: "shelf not found" },
-      { code: "KV_WRITE_FAILED", detail: "internal server error" },
+      { code: "INVALID_PAYLOAD", detail: "invalid payload" },
     ])(
       "reports a $code refusal in 繁體中文 and keeps the link live",
       async ({ code, detail }) => {
@@ -1198,7 +1199,7 @@ describe("PublicShareDialog · refused writes never advance the UI", () => {
 
   describe("resetting the link", () => {
     it("reports a refused reset in 繁體中文 and keeps the current link", async () => {
-      const error = new ApiError("KV_WRITE_FAILED", "internal server error");
+      const error = new ApiError("INVALID_PAYLOAD", "invalid payload");
       const server = await openOnlyShelf();
       server.resetPublicShelfToken.mockRejectedValueOnce(error);
 

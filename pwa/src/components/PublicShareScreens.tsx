@@ -1,14 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CreatePublicShelfBody } from "moo-family-bookshelf-shared/api/types";
-import { ApiError, type PublicShelf } from "@/api/client";
 import { PublicShareCreate } from "@/components/PublicShareCreate";
 import { PublicShareEdit } from "@/components/PublicShareEdit";
 import { PublicShareHeader } from "@/components/PublicShareHeader";
 import { PublicShareList } from "@/components/PublicShareList";
-import { PublicShareErrorNotice } from "@/components/PublicShareNotices";
+import {
+  PublicShareErrorNotice,
+  PublicShareListNotice,
+} from "@/components/PublicShareNotices";
 import { BUTTON_XS, GHOST } from "@/components/publicShareStyles";
 import { useIsMounted } from "@/hooks/useIsMounted";
 import type { PublicShelfListControls } from "@/hooks/usePublicShelfList";
+import {
+  EARLIER_WRITES_NOTICE,
+  LIST_REREAD_NOTICE,
+  lostEditNotice,
+  shelfMissingNotice,
+} from "@/utils/publicShareMessages";
 
 interface ListScreen {
   name: "list";
@@ -48,18 +56,25 @@ export function PublicShareScreens({
     returned: false,
   });
   const isMounted = useIsMounted();
-  const { status, shelves, books, canPick } = list;
+  const { status, shelves, books, canPick, reload } = list;
+
+  const edited =
+    screen.name === "edit" &&
+    shelves.find((shelf) => shelf.shelfId === screen.shelfId);
+  const onList = screen.name !== "create" && !edited;
+  /** Outdated cards are never shown as they are, only read again; 重試 is what follows a failed read. */
+  const mustReread = onList && status === "ready" && list.outdated;
+  useEffect(() => {
+    if (!mustReread) return;
+    // Left on the edit screen of a deleted shelf, a lagging read could open that screen again.
+    setScreen((prev) => (prev.name === "list" ? prev : BACK_TO_LIST));
+    reload();
+  }, [mustReread, reload]);
 
   const handleCreate = async (body: CreatePublicShelfBody) => {
     const { shelfId } = await list.create(body);
     // The create screen cannot be left while it saves, so this replaces no other screen.
     if (isMounted()) setScreen({ ...BACK_TO_LIST, freshShelfId: shelfId });
-  };
-
-  const handleReopen = async (shelf: PublicShelf) => {
-    const { shelfId, expiresDays } = shelf;
-    const updated = await list.update(shelfId, { expiresDays });
-    if (!updated) throw new ApiError("SHELF_NOT_FOUND", "deleted meanwhile");
   };
 
   if (screen.name === "create") {
@@ -70,6 +85,7 @@ export function PublicShareScreens({
         }
         books={books}
         canPick={canPick}
+        inDoubt={list.inDoubt.includes(null)}
         onCreate={handleCreate}
         onBack={() => setScreen(BACK_TO_LIST)}
         onClose={onClose}
@@ -77,21 +93,22 @@ export function PublicShareScreens({
     );
   }
 
-  const edited =
-    screen.name === "edit" &&
-    shelves.find((shelf) => shelf.shelfId === screen.shelfId);
   if (edited) {
     return (
       <PublicShareEdit
         key={edited.shelfId}
         shelf={edited}
+        inDoubt={list.inDoubt.includes(edited.shelfId)}
         books={books}
         canPick={canPick}
         link={linkFor(edited.shareToken)}
         update={list.update}
         resetToken={list.resetToken}
         remove={list.remove}
-        onBack={() => setScreen(BACK_TO_LIST)}
+        onBack={(lostEdit) => {
+          if (lostEdit) list.noteLostEdit(edited);
+          setScreen(BACK_TO_LIST);
+        }}
         onClose={onClose}
       />
     );
@@ -99,6 +116,10 @@ export function PublicShareScreens({
 
   // Also where a shelf deleted on its edit screen leads.
   const listScreen = screen.name === "list" ? screen : BACK_TO_LIST;
+  const leaveFor = (next: Screen) => {
+    list.dismissIssues();
+    setScreen(next);
+  };
   return (
     <>
       <PublicShareHeader
@@ -106,7 +127,7 @@ export function PublicShareScreens({
         autoFocus={listScreen.returned}
         onClose={onClose}
       />
-      {status === "loading" && (
+      {(status === "loading" || mustReread) && (
         <p className="py-4 text-center text-gray-400">載入中...</p>
       )}
       {status === "error" && (
@@ -120,18 +141,41 @@ export function PublicShareScreens({
           </button>
         </PublicShareErrorNotice>
       )}
-      {status === "ready" && (
-        <PublicShareList
-          shelves={shelves}
-          books={books}
-          maxShelves={list.maxShelves}
-          canPick={canPick}
-          freshShelfId={listScreen.freshShelfId}
-          linkFor={linkFor}
-          onCreate={() => setScreen({ name: "create" })}
-          onEdit={(shelfId) => setScreen({ name: "edit", shelfId })}
-          onReopen={handleReopen}
-        />
+      {status === "ready" && !mustReread && (
+        <>
+          {list.savingEarlier && (
+            <PublicShareListNotice>
+              {EARLIER_WRITES_NOTICE}
+            </PublicShareListNotice>
+          )}
+          {list.inDoubt.length > 0 && (
+            <PublicShareListNotice>{LIST_REREAD_NOTICE}</PublicShareListNotice>
+          )}
+          {list.lostEditOf !== null && (
+            <PublicShareListNotice>
+              {lostEditNotice(list.lostEditOf)}
+            </PublicShareListNotice>
+          )}
+          {list.refusedReopens
+            .filter((r) => !shelves.some((s) => s.shelfId === r.shelfId))
+            .map(({ shelfId, title }) => (
+              <PublicShareListNotice key={shelfId}>
+                {shelfMissingNotice(title)}
+              </PublicShareListNotice>
+            ))}
+          <PublicShareList
+            shelves={shelves}
+            books={books}
+            maxShelves={list.maxShelves}
+            canPick={canPick}
+            freshShelfId={listScreen.freshShelfId}
+            refusedReopens={list.refusedReopens}
+            linkFor={linkFor}
+            onCreate={() => leaveFor({ name: "create" })}
+            onEdit={(shelfId) => leaveFor({ name: "edit", shelfId })}
+            onReopen={list.reopen}
+          />
+        </>
       )}
     </>
   );

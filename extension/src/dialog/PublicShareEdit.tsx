@@ -11,8 +11,8 @@ import {
 } from "./PublicShareExpiresSelect";
 import { PublicShareHeader } from "./PublicShareHeader";
 import { PublicShareLinkSection } from "./PublicShareLinkSection";
-import { PublicShareErrorNotice } from "./PublicShareNotices";
-import { UNSAVED_NOTICE } from "./publicShareMessages";
+import { PublicShareEditNotices } from "./PublicShareNotices";
+import { OUTCOME_UNKNOWN_MESSAGE } from "./publicShareMessages";
 import { usePublicShelfEditor } from "./usePublicShelfEditor";
 import { usePublicShelfLinkActions } from "./usePublicShelfLinkActions";
 import type { PublicShelfListControls } from "./usePublicShelfList";
@@ -22,11 +22,14 @@ export interface PublicShareEditProps extends Pick<
   "update" | "resetToken" | "remove"
 > {
   shelf: PublicShelf;
+  /** A write to this shelf had an unknown outcome, and no reply has carried the shelf since. */
+  inDoubt: boolean;
   books: BookEntry[];
   /** False = the server cannot store a book selection, so none is offered or sent. */
   canPick: boolean;
   link: string;
-  onBack: () => void;
+  /** `lostEdit` = the shelf turned out to be missing on the way out, and an edit with it. */
+  onBack: (lostEdit: boolean) => void;
   onClose: () => void;
 }
 
@@ -36,6 +39,7 @@ const ALL_SHARED = { selectionMode: "all-shared" } as const;
 
 export function PublicShareEdit({
   shelf,
+  inDoubt,
   books,
   canPick,
   link,
@@ -49,6 +53,7 @@ export function PublicShareEdit({
   const editor = usePublicShelfEditor({ shelf, update });
   const linkActions = usePublicShelfLinkActions({
     shelfId,
+    superseded: !inDoubt || editor.syncing,
     resetToken,
     remove,
   });
@@ -60,21 +65,27 @@ export function PublicShareEdit({
 
   const expired = isShelfExpired(shelf, Date.now());
   const busy = editor.syncing || linkActions.busy;
+  /** Said beside the two buttons then, as the top of the form can be scrolled out of view there. */
+  const linkInDoubt = inDoubt && linkActions.unanswered;
 
   /** Leave once everything is saved; a failure keeps this screen, with its message. */
-  const leave = async (go: () => void) => {
+  const leave = async (go: (lostEdit: boolean) => void) => {
     if (leaving.current) return false;
     leaving.current = true;
     const settled = await linkActions.settled();
-    const saved = settled && isMounted() && (await editor.flush());
+    let lostEdit = false;
+    const noteLoss = () => {
+      lostEdit = true;
+    };
+    const saved = settled && isMounted() && (await editor.flush(noteLoss));
     leaving.current = false;
-    if (saved && isMounted()) go();
+    if (saved && isMounted()) go(lostEdit);
     return saved;
   };
 
   const closePicker = () => {
     setPicking(false);
-    // The refused picks are gone, so their message must not stay on the edit screen.
+    // Refused picks are gone, so their message must not stay on the edit screen.
     if (pickerFailure === "picks") editor.clearActionError();
   };
 
@@ -94,10 +105,11 @@ export function PublicShareEdit({
 
   if (picking) {
     // The picker opens only with no write pending, so all that can block leaving it is a save.
+    const doubt = inDoubt ? OUTCOME_UNKNOWN_MESSAGE : "";
     const errors = {
       none: "",
-      picks: editor.actionError,
-      leave: editor.saveError,
+      picks: editor.actionError || doubt,
+      leave: editor.saveError || doubt,
     };
     return (
       <PublicShareBookPicker
@@ -122,34 +134,11 @@ export function PublicShareEdit({
         saving={busy}
         onClose={onClose}
       />
-      {editor.actionError && (
-        <PublicShareErrorNotice message={editor.actionError} />
-      )}
-      {/* A failed write leaves the field diverged from the server, so this stays until it is settled. */}
-      {(editor.saveError || editor.hasUnsavedChanges) && (
-        <PublicShareErrorNotice message={editor.saveError || UNSAVED_NOTICE}>
-          {editor.hasUnsavedChanges && (
-            <>
-              <button
-                type="button"
-                onClick={() => void editor.retrySave()}
-                disabled={busy}
-                className="moo-button moo-button--ghost moo-button--xs"
-              >
-                重試儲存
-              </button>
-              <button
-                type="button"
-                onClick={editor.discard}
-                disabled={busy}
-                className="moo-button moo-button--ghost moo-button--xs"
-              >
-                放棄修改
-              </button>
-            </>
-          )}
-        </PublicShareErrorNotice>
-      )}
+      <PublicShareEditNotices
+        editor={editor}
+        inDoubt={inDoubt && !linkInDoubt}
+        busy={busy}
+      />
       <div className="moo-public-share__form">
         {expired && (
           <PublicShareReopen
@@ -187,7 +176,9 @@ export function PublicShareEdit({
           link={link}
           expired={expired}
           disabled={busy}
-          errorMsg={linkActions.errorMsg}
+          errorMsg={
+            linkInDoubt ? OUTCOME_UNKNOWN_MESSAGE : linkActions.errorMsg
+          }
           onReset={linkActions.reset}
           onDelete={() => linkActions.remove(expired ? "刪除失敗" : "關閉失敗")}
         />

@@ -1307,7 +1307,7 @@ describe("FamilySettings", () => {
   describe("new book default toggle (新書預設開放)", () => {
     const NEW_BOOK_SWITCH = { name: "新書預設開放" };
     const HINT =
-      "打開後，同步時個人書櫃裡還沒有的書（例如新買的書、從封存移回書櫃的書）會自動開放給家人，也會出現在你的公開書櫃。第一次同步，或一次新增超過 100 本書時，不會自動開放，封存的書也不會";
+      "打開後，同步時個人書櫃裡還沒有的書（例如新買的書、從封存移回書櫃的書）會自動開放給家人，也會出現在內容設為「所有已開放的書」的公開書單。第一次同步，或一次新增超過 100 本書時，不會自動開放，封存的書也不會";
 
     async function renderSettled(apiClient: ApiClient) {
       await act(async () => {

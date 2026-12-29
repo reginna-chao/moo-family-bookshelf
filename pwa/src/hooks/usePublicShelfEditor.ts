@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { UpdatePublicShelfBody } from "moo-family-bookshelf-shared/api/types";
 import {
-  reconcileTitle,
+  confirmedDraft,
   unsavedFields,
   type PublicShelfDraft,
 } from "moo-family-bookshelf-shared/publicShelf/diff";
@@ -10,6 +10,8 @@ import {
   PendingEdits,
   blockingFailure,
   isDefiniteRefusal,
+  isEditLost,
+  isShelfMissing,
   type EditResult,
 } from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
 import type { PublicShelf } from "@/api/client";
@@ -33,8 +35,9 @@ export interface UsePublicShelfEditorParams {
 /**
  * One shelf's edits. A failed write keeps the user's value and reports it as
  * unsaved until `retrySave` sends it or `discard` drops it; a save that may have
- * reached the server stays unsaved until a reply confirms the field. All the
- * rules: docs/architecture.md → 公開書櫃設定的寫入.
+ * reached the server stays unsaved until a reply confirms the field, and has no
+ * message here (`inDoubt` of the list hook). A gone shelf has nothing unsaved.
+ * All the rules: docs/architecture.md → 公開書櫃設定的寫入.
  */
 export function usePublicShelfEditor({
   shelf,
@@ -56,21 +59,18 @@ export function usePublicShelfEditor({
   useEffect(() => {
     if (shelf === latest.current.shelf) return;
     // A reply to another write (重設網址) carries the server's values too.
-    const settled = { ...latest.current.draft, unconfirmed: undefined };
+    const settled = confirmedDraft(latest.current.draft, {}, shelf);
     latest.current = { shelf, draft: settled };
     setDraft(settled);
     if (!unsavedFields(shelf, settled, Date.now())) setSaveError("");
   }, [shelf]);
   useEffect(() => () => clearTimeout(titleTimer.current), []);
 
-  const unsaved = () =>
-    unsavedFields(latest.current.shelf, latest.current.draft, Date.now());
-  const unsent = () =>
-    pending.current.unsent(
-      latest.current.shelf,
-      latest.current.draft,
-      Date.now(),
-    );
+  /** What the shared rules compare. */
+  const current = () =>
+    [latest.current.shelf, latest.current.draft, Date.now()] as const;
+  const unsaved = () => unsavedFields(...current());
+  const unsent = () => pending.current.unsent(...current());
 
   function changeDraft(change: Partial<PublicShelfDraft>) {
     latest.current.draft = { ...latest.current.draft, ...change };
@@ -104,9 +104,9 @@ export function usePublicShelfEditor({
     try {
       updated = await update(shelf.shelfId, body);
       result.outcome = updated ? "saved" : "gone";
-      if (!updated && isAction) result.message = SHELF_NOT_FOUND_MESSAGE;
     } catch (e) {
-      result.message = publicShelfEditErrorMessage(e, actionFailed);
+      if (isShelfMissing(e)) result.outcome = "gone";
+      else result.message = publicShelfEditErrorMessage(e, actionFailed);
       if (!isAction && isMounted() && !isDefiniteRefusal(e)) {
         const { unconfirmed } = latest.current.draft;
         changeDraft({ unconfirmed: { ...unconfirmed, ...body } });
@@ -115,13 +115,10 @@ export function usePublicShelfEditor({
     if (!isMounted()) return result;
     if (updated) {
       latest.current.shelf = updated;
-      const typed = latest.current.draft.title;
-      changeDraft({
-        title: reconcileTitle(typed, body.title, updated.title),
-        unconfirmed: undefined,
-      });
+      changeDraft(confirmedDraft(latest.current.draft, body, updated));
     }
-    if (result.message) showFailure(result);
+    if (result.outcome === "gone") changeDraft({ gone: true });
+    if (result.outcome === "failed") showFailure(result);
     return result;
   }
 
@@ -149,7 +146,7 @@ export function usePublicShelfEditor({
   return {
     title: draft.title,
     expiresDays: draft.expiresDays,
-    actionError,
+    actionError: draft.gone ? SHELF_NOT_FOUND_MESSAGE : actionError,
     saveError,
     syncing: inFlight > 0,
     hasUnsavedChanges:
@@ -180,8 +177,9 @@ export function usePublicShelfEditor({
       // Only unconfirmed fields are left; sending the stored values makes the screen true.
       void saveUnsaved();
     },
-    flush: async () => {
+    flush: async (onLostEdit) => {
       cancelTitleTimer();
+      const wasGone = latest.current.draft.gone;
       const waitedFor = await pending.current.settled();
       if (!isMounted()) return false;
       const failure = blockingFailure(waitedFor, unsaved() !== null);
@@ -189,7 +187,9 @@ export function usePublicShelfEditor({
         showFailure(failure);
         return false;
       }
-      return (await saveUnsaved()) === "gone" || unsaved() === null;
+      await saveUnsaved();
+      if (!wasGone && isEditLost(waitedFor, ...current())) onLostEdit?.();
+      return unsaved() === null;
     },
     reopen: async () =>
       (await send({ expiresDays: draft.expiresDays }, "重新開放失敗")) ===

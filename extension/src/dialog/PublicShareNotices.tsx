@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
+import type { PublicShelfEditor } from "moo-family-bookshelf-shared/publicShelf/editor";
+import { OUTCOME_UNKNOWN_MESSAGE, UNSAVED_NOTICE } from "./publicShareMessages";
 
 export interface PublicShareErrorNoticeProps {
   message: string;
@@ -21,6 +23,62 @@ export function PublicShareErrorNotice({
   );
 }
 
+export interface PublicShareEditNoticesProps {
+  editor: PublicShelfEditor;
+  /** As in `PublicShareEdit`, but false while the link section says it. */
+  inDoubt: boolean;
+  /** A write is queued or on the wire. */
+  busy: boolean;
+}
+
+/** Above the edit form: what is in doubt, what was refused, and what is not saved. */
+export function PublicShareEditNotices({
+  editor,
+  inDoubt,
+  busy,
+}: PublicShareEditNoticesProps) {
+  const showsUnsaved = editor.saveError !== "" || editor.hasUnsavedChanges;
+  const unsavedText =
+    editor.saveError || (inDoubt ? OUTCOME_UNKNOWN_MESSAGE : UNSAVED_NOTICE);
+  // The notice with the buttons already says it when nothing was refused.
+  const showsDoubt = inDoubt && !(showsUnsaved && editor.saveError === "");
+  return (
+    <>
+      {showsDoubt && (
+        <PublicShareErrorNotice message={OUTCOME_UNKNOWN_MESSAGE} />
+      )}
+      {editor.actionError && (
+        <PublicShareErrorNotice message={editor.actionError} />
+      )}
+      {/* A failed write leaves the field diverged from the server, so this stays until it is settled. */}
+      {showsUnsaved && (
+        <PublicShareErrorNotice message={unsavedText}>
+          {editor.hasUnsavedChanges && (
+            <>
+              <button
+                type="button"
+                onClick={() => void editor.retrySave()}
+                disabled={busy}
+                className="moo-button moo-button--ghost moo-button--xs"
+              >
+                重試儲存
+              </button>
+              <button
+                type="button"
+                onClick={editor.discard}
+                disabled={busy}
+                className="moo-button moo-button--ghost moo-button--xs"
+              >
+                放棄修改
+              </button>
+            </>
+          )}
+        </PublicShareErrorNotice>
+      )}
+    </>
+  );
+}
+
 export interface PublicShareWarningProps {
   children: ReactNode;
 }
@@ -30,6 +88,17 @@ export function PublicShareWarning({ children }: PublicShareWarningProps) {
     <div className="moo-public-share__warn">
       <TriangleAlert size={16} aria-hidden="true" />
       <div className="moo-public-share__warn-body">{children}</div>
+    </div>
+  );
+}
+
+/** Above the list: why it may still change, or should be looked at again. */
+export function PublicShareListNotice({ children }: PublicShareWarningProps) {
+  return (
+    <div role="status" className="moo-public-share__list-notice">
+      <PublicShareWarning>
+        <p>{children}</p>
+      </PublicShareWarning>
     </div>
   );
 }

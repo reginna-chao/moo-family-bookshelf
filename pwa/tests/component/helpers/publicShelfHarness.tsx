@@ -225,6 +225,20 @@ export function holdNext<Args extends unknown[], R>(
   };
 }
 
+/** Carry out a mock's next call but lose its reply: it rejects with `reason`, or never answers for `null`. */
+export function loseReply<Args extends unknown[], R>(
+  mock: Mock<(...args: Args) => Promise<R>>,
+  reason: ApiError | null = new ApiError("NETWORK_ERROR", "reply lost"),
+): void {
+  const answer = mock.getMockImplementation();
+  if (!answer) throw new Error("loseReply needs a mock with an implementation");
+  mock.mockImplementationOnce(async (...args: Args) => {
+    await answer(...args);
+    if (reason === null) return new Promise<R>(() => undefined);
+    throw reason;
+  });
+}
+
 /** Render the dialog on the list screen, its first load settled. */
 export async function openDialog(server: Pick<ShelfServer, "client">) {
   const onClose = vi.fn();

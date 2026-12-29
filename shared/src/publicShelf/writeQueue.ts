@@ -6,3 +6,13 @@ export const publicShelfWriteQueue = new SerialWriteQueue({
   gapMs: KV_WRITE_GAP_MS,
   timeoutMs: 30_000,
 });
+
+/** Send one write in its turn. The queue is serial, so a reply always answers a write that left after every
+ *  earlier one was answered or given up on. */
+export async function sendInTurn<T>(send: () => Promise<T>): Promise<T> {
+  const result = await publicShelfWriteQueue.enqueue(async () => ({
+    value: await send(),
+  }));
+  if (result === null) throw new Error("the write queue is closed");
+  return result.value;
+}

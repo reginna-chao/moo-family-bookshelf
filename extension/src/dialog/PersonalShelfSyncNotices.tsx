@@ -14,7 +14,7 @@ export function removedBooksNotice(count: number, sharedCount: number): string {
 
 /** Notice shown after a sync marked books new to the server as shared (新書預設開放, #238). */
 export function autoSharedBooksNotice(count: number): string {
-  return `已自動開放 ${count} 本新加入個人書櫃的書給家人，也會出現在你的公開書櫃`;
+  return `已自動開放 ${count} 本新加入個人書櫃的書給家人，也會出現在內容設為「所有已開放的書」的公開書單`;
 }
 
 /** Notice shown when 新書預設開放 left a sync's new books unshared because there were too many. */

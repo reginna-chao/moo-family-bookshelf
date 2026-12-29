@@ -10,7 +10,10 @@ import {
   PublicSharePicksRow,
   PublicShareSourceField,
 } from "./PublicShareSourceField";
-import { publicShelfErrorMessage } from "./publicShareMessages";
+import {
+  OUTCOME_UNKNOWN_MESSAGE,
+  publicShelfRefusalMessage,
+} from "./publicShareMessages";
 
 /** Expiry preselected for a new shelf. */
 const DEFAULT_EXPIRES_DAYS = 30;
@@ -49,6 +52,8 @@ export interface PublicShareCreateProps {
   books: BookEntry[];
   /** False = the server cannot store a book selection, so none is offered or sent. */
   canPick: boolean;
+  /** An earlier press may have created the shelf; only the list, read again, can tell. */
+  inDoubt: boolean;
   onCreate: (body: CreatePublicShelfBody) => Promise<void>;
   onBack: () => void;
   onClose: () => void;
@@ -58,6 +63,7 @@ export function PublicShareCreate({
   defaultTitle,
   books,
   canPick,
+  inDoubt,
   onCreate,
   onBack,
   onClose,
@@ -89,7 +95,7 @@ export function PublicShareCreate({
           : base,
       );
     } catch (e) {
-      failure = publicShelfErrorMessage(e, "建立失敗");
+      failure = publicShelfRefusalMessage(e, "建立失敗");
     }
     if (!isMounted()) return;
     setErrorMsg(failure);
@@ -125,6 +131,7 @@ export function PublicShareCreate({
         saving={saving}
         onClose={onClose}
       />
+      {inDoubt && <PublicShareErrorNotice message={OUTCOME_UNKNOWN_MESSAGE} />}
       {errorMsg && <PublicShareErrorNotice message={errorMsg} />}
       <div className="moo-public-share__form">
         <PublicShareTitleField value={title} onChange={setTitle} />

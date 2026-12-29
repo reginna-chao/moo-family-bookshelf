@@ -4,9 +4,10 @@ import type { PublicShelfSelection } from "../api/types";
 import type { PublicShelfSnapshot } from "./diff";
 
 export interface PublicShelfEditor extends PublicShelfSnapshot {
-  /** Why the last source switch, picks or reopening failed; stays until the next one or `discard`. */
+  /** Why the last source switch, picks or reopening was refused; stays until the next one or `discard`.
+   *  Once the shelf turned out to be gone it says so. An unknown outcome is not here: the list hook has it. */
   actionError: string;
-  /** Why a title or expiry could not be saved; empty again once nothing is unsaved. */
+  /** Why a title or expiry was refused; empty again once nothing is unsaved. */
   saveError: string;
   /** A write is queued or on the wire; a title still inside its debounce window does not count. */
   syncing: boolean;
@@ -18,7 +19,9 @@ export interface PublicShelfEditor extends PublicShelfSnapshot {
   clearActionError: () => void;
   /** Back to the stored title and expiry; an unconfirmed field is sent, as only that makes it true. */
   discard: () => void;
-  flush: () => Promise<boolean>;
+  /** Settle everything before leaving; `false` = stay. `onLostEdit` runs when only this found the shelf
+   *  missing and an edit was lost with it. */
+  flush: (onLostEdit?: () => void) => Promise<boolean>;
   reopen: () => Promise<boolean>;
   saveSelection: (selection: PublicShelfSelection) => Promise<boolean>;
 }

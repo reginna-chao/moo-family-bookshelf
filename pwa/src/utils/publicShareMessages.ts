@@ -1,15 +1,35 @@
 /** 繁體中文 copy for the public-shelf dialog's failures; twin of extension/src/dialog/publicShareMessages.ts.
- *  `ApiError.message` is raw "CODE: english text", so all dialog copy goes through `publicShelfErrorMessage`. */
+ *  `ApiError.message` is raw "CODE: english text", so all dialog copy goes through the functions below. */
 
-import { WriteTimeoutError } from "moo-family-bookshelf-shared/async/serialWriteQueue";
+import { isDefiniteRefusal } from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
 import { ApiError } from "@/api/client";
 import { buildRetryMessage } from "@/utils/retryMessage";
 
 /** Shown for a 404, and when a shelf turned out to be deleted before its edit was sent. */
 export const SHELF_NOT_FOUND_MESSAGE = "找不到這個公開書櫃，請重新開啟視窗";
 
-/** No reply in time: the write may have been stored, so this must not say it failed. */
-const WRITE_TIMEOUT_MESSAGE = "不確定有沒有存成功，請重新開啟視窗確認。";
+/** For every write that may have been carried out without a usable reply, so it must not say it failed. */
+export const OUTCOME_UNKNOWN_MESSAGE =
+  "沒有收到伺服器的確認，不確定有沒有成功。請檢查網路，再返回書單列表，內容會重新讀取。";
+
+/** On the list, once it was read again after such a write. */
+export const LIST_REREAD_NOTICE =
+  "有一次變更沒有收到伺服器的確認，書單已經重新讀取，請看一下內容對不對。";
+
+/** On the list, when it was read before earlier writes were done. */
+export const EARLIER_WRITES_NOTICE =
+  "之前的變更還在儲存，處理完後列表會自動更新。";
+
+/** On the list, in place of a card whose reopening was refused, when the shelf is not there any more. */
+export function shelfMissingNotice(title: string): string {
+  return `找不到「${title}」，可能已經在別的裝置刪除了。`;
+}
+
+/** On the list, when 返回 found the edited shelf missing. A lagging server can say so of a shelf that
+ *  is still listed, so this names who did not find it and claims no deletion. */
+export function lostEditNotice(title: string): string {
+  return `伺服器找不到「${title}」，剛才的修改沒有儲存。`;
+}
 
 /** Codes the public-shelf endpoints return that a user can act on. A `Map` because `code` is
  *  backend-controlled: an object lookup would resolve `"__proto__"` / `"toString"`. */
@@ -40,12 +60,21 @@ export function publicShelfErrorMessage(
   error: unknown,
   fallback: string,
 ): string {
-  if (error instanceof WriteTimeoutError) return WRITE_TIMEOUT_MESSAGE;
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === "RATE_LIMITED") {
     return buildRetryMessage("RATE_LIMITED", error.retryAfter ?? 0);
   }
   return CODE_MESSAGES.get(error.code) ?? fallback;
+}
+
+/** Copy for a definite refusal of a write; `""` for an unknown outcome, whose copy is `OUTCOME_UNKNOWN_MESSAGE`. */
+export function publicShelfRefusalMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  return isDefiniteRefusal(error)
+    ? publicShelfErrorMessage(error, fallback)
+    : "";
 }
 
 /** Standalone wording for the "your value is not on the server" notice. */
@@ -54,11 +83,12 @@ export const UNSAVED_NOTICE = "變更尚未儲存";
 /** Appended to an update failure so the divergence is stated, not implied. */
 const UNSAVED_SUFFIX = `（${UNSAVED_NOTICE}）`;
 
-/** Failure copy for the title / expiry writes, which leave the UI diverged. Copy that is a full
+/** Refusal copy for the title / expiry writes, which leave the UI diverged. Copy that is a full
  *  sentence of its own already says what to do, so it gets no suffix. */
 export function publicShelfSaveErrorMessage(error: unknown): string {
-  const message = publicShelfErrorMessage(error, "儲存失敗");
-  return message.endsWith("。") ? message : `${message}${UNSAVED_SUFFIX}`;
+  const message = publicShelfRefusalMessage(error, "儲存失敗");
+  if (message === "" || message.endsWith("。")) return message;
+  return `${message}${UNSAVED_SUFFIX}`;
 }
 
 /** Copy for a refused edit; `actionFailed` = the fallback copy of a button press, absent for a title / expiry save. */
@@ -68,7 +98,7 @@ export function publicShelfEditErrorMessage(
 ): string {
   return actionFailed === undefined
     ? publicShelfSaveErrorMessage(error)
-    : publicShelfErrorMessage(error, actionFailed);
+    : publicShelfRefusalMessage(error, actionFailed);
 }
 
 /**

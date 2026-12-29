@@ -34,12 +34,18 @@ import {
  * it, because the link shows more books at once. And picks that are not shared now are kept when the
  * books are changed: the picker cannot show them, so dropping them would lose them unasked.
  *
+ * Every write that fails here is clearly refused. What the screen says about a write of unknown
+ * outcome depends on the list hook too, so it is in `PublicShareDialog.recheck.test.tsx`.
+ *
  * Fake timers run in every case, so `findBy*` / `waitFor` are forbidden here.
  */
 
 installShelfClock();
 
 const ALL_SHARED = { selectionMode: "all-shared" };
+
+/** A definite refusal with no copy of its own, so the message is the action's 「…失敗」. */
+const refused = () => new ApiError("INVALID_PAYLOAD", "refused");
 
 const hiddenBook = (bookId: string) =>
   makeBook(bookId, { isShared: BoolFlag.FALSE });
@@ -79,6 +85,7 @@ async function renderEdit({
     return (
       <PublicShareEdit
         shelf={current}
+        inDoubt={false}
         books={books}
         canPick={canPick}
         link="https://pwa.example/public/tok-abc"
@@ -165,7 +172,7 @@ describe("PublicShareEdit · switching to every shared book", () => {
       shelf: explicitShelf(["b1"]),
       books: twoSharedOneHidden,
     });
-    update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    update.mockRejectedValueOnce(refused());
     fireEvent.click(sourceRadio(/所有已開放的書/));
     await press("確定");
 
@@ -178,7 +185,7 @@ describe("PublicShareEdit · switching to every shared book", () => {
 /** The edit screen of a hand-picked shelf whose switch to every shared book was just refused. */
 async function refuseSwitch() {
   const view = await renderEdit({ shelf: explicitShelf(["b1"]) });
-  view.update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+  view.update.mockRejectedValueOnce(refused());
   fireEvent.click(sourceRadio(/所有已開放的書/));
   await press("確定");
   return view;
@@ -189,7 +196,7 @@ describe("PublicShareEdit · a refused action and an unsaved field", () => {
 
   async function refuseSwitchAndTitle() {
     const view = await refuseSwitch();
-    view.update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    view.update.mockRejectedValueOnce(refused());
     typeTitle("新標題");
     await settle(1000);
     return view;
@@ -231,7 +238,7 @@ describe("PublicShareEdit · a refused action and an unsaved field", () => {
 describe("PublicShareEdit · a blank title beside an unsaved expiry", () => {
   it("says only 變更尚未儲存, with both buttons, once the title is filled in again", async () => {
     const { update, sent } = await renderEdit();
-    update.mockRejectedValueOnce(new ApiError("INVALID_PAYLOAD", "refused"));
+    update.mockRejectedValueOnce(refused());
     await chooseExpiry("7");
     typeTitle(" ");
     await settle(1000);
@@ -360,7 +367,7 @@ describe("PublicShareEdit · changing the picks", () => {
 
   it("does not carry a refused save's message back to the edit screen", async () => {
     const { update } = await renderEdit({ shelf: explicitShelf(["b1"]) });
-    update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    update.mockRejectedValueOnce(refused());
     await press("更換書籍");
     fireEvent.click(screen.getByRole("checkbox", { name: /書 b2/ }));
     await press("確定（2 本）");
@@ -429,7 +436,7 @@ describe("PublicShareEdit · expired shelf", () => {
 
   it("stays expired and says why when the reopening is refused", async () => {
     const { update } = await renderEdit({ shelf: makeExpiredShelf() });
-    update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    update.mockRejectedValueOnce(refused());
 
     await press("重新開放");
 
@@ -462,9 +469,9 @@ describe("PublicShareEdit · expired shelf", () => {
     expect(remove).toHaveBeenCalledWith(shelf.shelfId);
   });
 
-  it("names the action when an expired shelf's deletion fails for an unknown reason", async () => {
+  it("names the action when an expired shelf's deletion is refused", async () => {
     const { remove } = await renderEdit({ shelf: makeExpiredShelf() });
-    remove.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    remove.mockRejectedValueOnce(refused());
     await press("刪除書單");
     await press("確定刪除");
 
@@ -535,7 +542,7 @@ describe("PublicShareEdit · 前往個人書櫃", () => {
 
   it("keeps the window open with the reason when that save is refused", async () => {
     const { update, sent, onClose } = await renderEdit(nothingShared());
-    update.mockRejectedValueOnce(new ApiError("KV_WRITE_FAILED", "boom"));
+    update.mockRejectedValueOnce(refused());
     typeTitle("新標題");
     await press("更換書籍");
     await press("前往個人書櫃");

@@ -16,13 +16,15 @@ import { usePublicShelfEditor } from "@/dialog/usePublicShelfEditor";
  * Unknown outcome: a title or expiry save that was not clearly refused may have been stored, so the
  * stored value typed back is not known to be true. The field counts as unsaved, and is sent, until any
  * reply carries the shelf. Without this, 永久 with a lost reply followed by 30 天 leaves a link that is
- * public for ever behind a screen that says 30 天.
+ * public for ever behind a screen that says 30 天. The hook has no message for it: the list hook's
+ * `inDoubt` does (`PublicShareDialog.recheck.test.tsx`).
  *
  * `flush()`: wait for EVERY write that has no answer yet; when one of them failed, resolve `false`,
  * send nothing more and show that failure. The one exception is a title or expiry save that failed
  * with nothing unsaved in the end. A failure answered before the press does not block: a title or
  * expiry is sent again, refused picks or a refused reopening have nothing left to save. A shelf that
- * is gone has nothing to save either.
+ * is gone has nothing to save either; when only this press found out and an edit was lost with it, the
+ * callback runs, because the screen that could have said so is left at once.
  *
  * `update` answers only when the test says so, and in any order, which the page's one-at-a-time write
  * queue would not allow: the rule must hold without relying on it.
@@ -42,7 +44,7 @@ const SHELF: PublicShelf = {
 const ALL_SHARED = { selectionMode: "all-shared" } as const;
 
 const SAVE_FAILED = "儲存失敗（變更尚未儲存）";
-const OUTCOME_UNKNOWN = "不確定有沒有存成功，請重新開啟視窗確認。";
+const SHELF_NOT_FOUND = "找不到這個公開書櫃，請重新開啟視窗";
 const BLANK_TITLE = "書單名稱不可留白（變更尚未儲存）";
 
 type Editor = ReturnType<typeof usePublicShelfEditor>;
@@ -123,9 +125,12 @@ function setup(shelf: PublicShelf = SHELF) {
 
   /** Start a flush; `outcome.value` stays undefined while it is still waiting. */
   async function flush() {
-    const outcome: { value?: boolean } = {};
+    const outcome: { value?: boolean; lostEdit: boolean } = { lostEdit: false };
+    const noteLostEdit = () => {
+      outcome.lostEdit = true;
+    };
     await act(async () => {
-      void result.current.flush().then((value) => {
+      void result.current.flush(noteLostEdit).then((value) => {
         outcome.value = value;
       });
     });
@@ -291,26 +296,25 @@ describe("usePublicShelfEditor · failure messages", () => {
 // See the header → "Unknown outcome".
 describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
   it.each(FIELDS)(
-    "sends the stored $field once it is back, and keeps the message until a reply confirms it",
+    "sends the stored $field once it is back, and counts it as unsaved until a reply confirms it",
     async ({ edit, putBack, changed, stored }) => {
       const { writes, submit, flush, editor } = setup();
       submit(edit);
       expect(writes[0].body).toEqual(changed);
       await writes[0].lose();
-      expect(editor().saveError).toBe(OUTCOME_UNKNOWN);
+      expect(editor().hasUnsavedChanges).toBe(true);
+      expect(editor().saveError).toBe("");
 
       submit(putBack);
       expect(writes).toHaveLength(2);
       expect(writes[1].body).toEqual(stored);
-      expect(editor().saveError).toBe(OUTCOME_UNKNOWN);
       await writes[1].lose();
-      expect(editor().saveError).toBe(OUTCOME_UNKNOWN);
       expect(editor().hasUnsavedChanges).toBe(true);
+      expect(editor().saveError).toBe("");
 
       act(() => void editor().retrySave());
       expect(writes[2].body).toEqual(stored);
       await writes[2].save();
-      expect(editor().saveError).toBe("");
       expect(editor().hasUnsavedChanges).toBe(false);
       expect((await flush()).value).toBe(true);
       expect(writes).toHaveLength(3);
@@ -328,7 +332,7 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
       expect(first.value).toBeUndefined();
       await writes[1].lose();
       expect(first.value).toBe(false);
-      expect(editor().saveError).toBe(OUTCOME_UNKNOWN);
+      expect(editor().hasUnsavedChanges).toBe(true);
       expect(writes).toHaveLength(2);
 
       const second = await flush();
@@ -351,7 +355,7 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
     },
   );
 
-  it("sends only the unconfirmed field's stored value on discard, and keeps the message while that fails", async () => {
+  it("sends only the unconfirmed field's stored value on discard, and stays unsaved while that fails", async () => {
     const { writes, submitTitle, editor } = setup();
     submitTitle("新名稱");
     await writes[0].fail();
@@ -363,13 +367,11 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
     expect(editor().expiresDays).toBe(30);
     expect(writes[2].body).toEqual({ expiresDays: 30 });
     await writes[2].lose();
-    expect(editor().saveError).toBe(OUTCOME_UNKNOWN);
     expect(editor().hasUnsavedChanges).toBe(true);
 
     act(() => editor().discard());
     expect(writes[3].body).toEqual({ expiresDays: 30 });
     await writes[3].save();
-    expect(editor().saveError).toBe("");
     expect(editor().hasUnsavedChanges).toBe(false);
   });
 
@@ -392,11 +394,11 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
       const view = setup();
       act(() => view.editor().setExpiresDays(null));
       await view.writes[0].lose(true);
-      expect(view.editor().saveError).toBe(OUTCOME_UNKNOWN);
+      expect(view.editor().hasUnsavedChanges).toBe(true);
 
       await reply(view);
 
-      expect(view.editor().saveError).toBe("");
+      // Asked through `flush`: `hasUnsavedChanges` reads the `shelf` prop, which `setup` holds still.
       expect(view.editor().expiresDays).toBeNull();
       expect((await view.flush()).value).toBe(true);
       expect(view.writes).toHaveLength(sent);
@@ -409,10 +411,10 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
 
       await reply(view);
       expect(view.editor().expiresDays).toBeNull();
-      expect(view.editor().saveError).toBe(OUTCOME_UNKNOWN);
+      expect(view.editor().hasUnsavedChanges).toBe(true);
 
       act(() => view.editor().setExpiresDays(30));
-      expect(view.editor().saveError).toBe("");
+      expect(view.editor().hasUnsavedChanges).toBe(false);
       expect((await view.flush()).value).toBe(true);
       expect(view.writes).toHaveLength(sent);
     });
@@ -450,13 +452,13 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
 
   // On a live shelf: an expired shelf's expiry is never unsaved, which would hide a mark left by 重新開放.
   it.each(ACTIONS)(
-    "does not count a field as unsaved after $name was lost",
+    "neither reports $name that was lost as refused nor counts a field as unsaved",
     async ({ start }) => {
       const { writes, flush, editor } = setup();
       act(() => void start(editor()));
       await writes[0].lose();
 
-      expect(editor().actionError).toBe(OUTCOME_UNKNOWN);
+      expect(editor().actionError).toBe("");
       expect(editor().saveError).toBe("");
       expect(editor().hasUnsavedChanges).toBe(false);
       expect((await flush()).value).toBe(true);
@@ -612,7 +614,7 @@ describe("usePublicShelfEditor · flush", () => {
 
     expect(outcome.value).toBe(true);
     expect(editor().saveError).toBe("");
-    expect(editor().actionError).toBe("");
+    expect(editor().actionError).toBe(SHELF_NOT_FOUND);
   });
 
   it("resolves false once unmounted, sending nothing more", async () => {
@@ -626,5 +628,99 @@ describe("usePublicShelfEditor · flush", () => {
 
     expect(outcome.value).toBe(false);
     expect(writes).toHaveLength(1);
+  });
+});
+
+/** The two ways an edit learns that the shelf is gone. */
+const GONE = [
+  {
+    way: "deleted in this window before the write's turn",
+    answer: (write: Write) => write.gone(),
+  },
+  {
+    way: "a 404 from the server",
+    answer: (write: Write) =>
+      write.fail(new ApiError("SHELF_NOT_FOUND", "shelf not found")),
+  },
+];
+
+describe("usePublicShelfEditor · a shelf that is gone", () => {
+  describe.each(GONE)("$way", ({ answer }) => {
+    it("says so, has nothing left to save, sends nothing more and leaves", async () => {
+      const { writes, submit, submitTitle, flush, editor } = setup();
+      submitTitle("新名稱");
+      await answer(writes[0]);
+      expect(editor().actionError).toBe(SHELF_NOT_FOUND);
+      expect(editor().saveError).toBe("");
+      expect(editor().hasUnsavedChanges).toBe(false);
+
+      submitTitle("更新的名稱");
+      submit((current) => current.setExpiresDays(7));
+
+      expect(editor().title).toBe("更新的名稱");
+      expect(editor().hasUnsavedChanges).toBe(false);
+      expect((await flush()).value).toBe(true);
+      expect(writes).toHaveLength(1);
+    });
+
+    it("saves again once a reset hands the shelf back", async () => {
+      const { writes, submitTitle, resetLink, flush, editor } = setup();
+      submitTitle("新名稱");
+      await answer(writes[0]);
+
+      resetLink();
+      expect(editor().actionError).toBe("");
+      expect(editor().hasUnsavedChanges).toBe(true);
+      act(() => void editor().retrySave());
+      expect(writes[1].body).toEqual({ title: "新名稱" });
+      await writes[1].save();
+
+      expect((await flush()).value).toBe(true);
+      expect(writes).toHaveLength(2);
+    });
+
+    it.each([
+      {
+        edit: "a title still in its debounce window",
+        start: ({ editor }: ReturnType<typeof setup>) =>
+          act(() => editor().setTitle("新名稱")),
+      },
+      {
+        edit: "a title on its way",
+        start: ({ submitTitle }: ReturnType<typeof setup>) =>
+          submitTitle("新名稱"),
+      },
+      {
+        edit: "a source switch on its way",
+        start: ({ editor }: ReturnType<typeof setup>) =>
+          act(() => void editor().saveSelection(ALL_SHARED)),
+      },
+    ])("reports $edit as lost when only flush found out", async ({ start }) => {
+      const view = setup();
+      start(view);
+      const outcome = await view.flush();
+      await answer(view.writes[0]);
+
+      expect(outcome).toEqual({ value: true, lostEdit: true });
+    });
+
+    it("reports nothing lost when it was known before the press", async () => {
+      const { writes, submitTitle, flush } = setup();
+      submitTitle("新名稱");
+      await answer(writes[0]);
+
+      expect(await flush()).toEqual({ value: true, lostEdit: false });
+    });
+
+    it("reports nothing lost after 放棄修改, whose own write found out", async () => {
+      const { writes, submitTitle, flush, editor } = setup();
+      submitTitle("新名稱");
+      await writes[0].lose();
+      act(() => editor().discard());
+      const outcome = await flush();
+      await answer(writes[1]);
+
+      expect(outcome).toEqual({ value: true, lostEdit: false });
+    });
   });
 });

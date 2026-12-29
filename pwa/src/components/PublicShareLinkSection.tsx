@@ -25,7 +25,7 @@ export interface PublicShareLinkSectionProps {
   expired: boolean;
   /** A write is queued or on the wire. */
   disabled: boolean;
-  /** Failure of the last reset or deletion. */
+  /** Why the last reset or deletion was refused, or that its outcome is unknown. */
   errorMsg: string;
   onReset: () => void;
   onDelete: () => void;

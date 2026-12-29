@@ -169,7 +169,7 @@ describe("SerialWriteQueue", () => {
       const idle = watch(new SerialWriteQueue({ gapMs: 1100 }).idle(5000));
       await pass();
 
-      expect(idle.settled).toBe(true);
+      expect(idle.value).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -182,19 +182,34 @@ describe("SerialWriteQueue", () => {
       b.refuse();
       await pass();
 
-      expect(idle.settled).toBe(true);
+      expect(idle.value).toBe(true);
       expect(idle.error).toBeUndefined();
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it("stops waiting at maxWaitMs", async () => {
-      const { queue } = queueTwo();
+    it("gives up at maxWaitMs with false, and stays false when the queue is done later", async () => {
+      const { queue, a, b } = queueTwo();
       const idle = watch(queue.idle(5000));
       await pass(4999);
       expect(idle.settled).toBe(false);
       await pass(1);
+      expect(idle.value).toBe(false);
 
-      expect(idle.settled).toBe(true);
+      a.reply();
+      b.reply();
+      await pass(1100);
+      expect(idle.value).toBe(false);
+    });
+
+    it("waits without a limit when given none, a timed-out write included", async () => {
+      const { queue, b } = queueTwo();
+      const idle = watch(queue.idle());
+      await pass(31_100);
+      expect(idle.settled).toBe(false);
+      b.reply();
+      await pass();
+
+      expect(idle.value).toBe(true);
     });
   });
 

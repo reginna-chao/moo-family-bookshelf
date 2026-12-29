@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { BookOpen, Check, Plus } from "lucide-react";
+import type { RefusedReopen } from "moo-family-bookshelf-shared/publicShelf/listState";
 import type { BookEntry, PublicShelf } from "../api/client";
 import { PublicShareCard } from "./PublicShareCard";
 import { PublicShareEmpty } from "./PublicShareNotices";
@@ -12,6 +13,7 @@ export interface PublicShareListProps {
   canPick: boolean;
   /** The shelf just created, marked until the user leaves the list. */
   freshShelfId: string | null;
+  refusedReopens: readonly RefusedReopen[];
   linkFor: (shareToken: string) => string;
   onCreate: () => void;
   onEdit: (shelfId: string) => void;
@@ -26,6 +28,7 @@ export function PublicShareList({
   maxShelves,
   canPick,
   freshShelfId,
+  refusedReopens,
   linkFor,
   onCreate,
   onEdit,
@@ -99,6 +102,10 @@ export function PublicShareList({
             books={books}
             link={linkFor(shelf.shareToken)}
             fresh={shelf.shelfId === freshShelfId}
+            refusal={
+              refusedReopens.find((r) => r.shelfId === shelf.shelfId)
+                ?.message ?? ""
+            }
             onEdit={() => onEdit(shelf.shelfId)}
             onReopen={() => onReopen(shelf)}
           />

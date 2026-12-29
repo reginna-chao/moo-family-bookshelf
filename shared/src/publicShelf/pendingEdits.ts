@@ -10,7 +10,7 @@ import {
   type PublicShelfUpdate,
 } from "./diff";
 
-/** The codes the update route refuses with, none leaving anything stored (a 401 from the account-deletion
+/** The codes the four write routes refuse with, none leaving anything stored (a 401 from the account-deletion
  *  guard wipes it). The last is the Extension's own: a 401 whose token refresh is on cooldown. */
 const REFUSAL_CODES: ReadonlySet<string> = new Set([
   "INVALID_USER_ID",
@@ -26,25 +26,32 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   "NOT_FOUND",
   "SHELF_NOT_FOUND",
   "PUBLIC_LINK_MISSING",
+  "MAX_SHELVES_REACHED",
+  "USER_NOT_FOUND",
   "PAYLOAD_TOO_LARGE",
   "RATE_LIMITED",
   "AUTH_REFRESH_RATE_LIMITED",
 ]);
 
 /**
- * Whether a failed shelf update certainly stored nothing. Anything not known to
+ * Whether a failed shelf write certainly stored nothing. Anything not known to
  * be a refusal (a timeout, a lost or unreadable reply, a 5xx, an unknown code)
- * is `false`: the server may hold the new value.
+ * is `false`: the server may have carried it out.
  */
 export function isDefiniteRefusal(error: unknown): boolean {
   return error instanceof ApiError && REFUSAL_CODES.has(error.code);
 }
 
+/** Whether a write was refused because the server holds no such shelf (any more). */
+export function isShelfMissing(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "SHELF_NOT_FOUND";
+}
+
 /** How one edit ended. */
 export interface EditResult {
-  /** `gone` = the shelf was deleted first, so nothing was sent. */
+  /** `gone` = the shelf no longer exists, so there is nothing left to save. */
   outcome: "saved" | "failed" | "gone";
-  /** User-facing reason, or `""`. */
+  /** Why it was refused; `""` when it was not, or when the outcome is unknown. */
   message: string;
   /** A button press (source, picks, reopening); otherwise a title / expiry save. */
   isAction: boolean;
@@ -90,6 +97,20 @@ export class PendingEdits {
   settled(): Promise<EditResult[]> {
     return Promise.all(this.answers);
   }
+}
+
+/** Whether a missing shelf cost the user an edit: a button press it refused, or a title / expiry that
+ *  differs from the stored one. One the server may hold after all is for the list hook's `inDoubt`. */
+export function isEditLost(
+  results: readonly EditResult[],
+  stored: PublicShelfSnapshot & { expiresAt: number | null },
+  draft: PublicShelfDraft,
+  now: number,
+): boolean {
+  if (!draft.gone) return false;
+  if (results.some((r) => r.isAction && r.outcome === "gone")) return true;
+  const edited = { ...draft, gone: false, unconfirmed: undefined };
+  return unsavedFields(stored, edited, now) !== null;
 }
 
 /** The first failure that keeps the user on the edit screen. A failed title / expiry save stops mattering

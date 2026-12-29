@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  confirmedDraft,
   divergentFields,
   hasDivergentFields,
   reconcileTitle,
@@ -8,6 +9,9 @@ import {
 import {
   PendingEdits,
   isDefiniteRefusal,
+  isEditLost,
+  isShelfMissing,
+  type EditResult,
 } from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
 import { WriteTimeoutError } from "moo-family-bookshelf-shared/async/serialWriteQueue";
 import { ApiError, type PublicShelf } from "@/api/types";
@@ -223,6 +227,17 @@ describe("unsavedFields", () => {
       draft: { unconfirmed: { title: "新", expiresDays: 7 } },
       expected: { title: "書櫃" },
     },
+    {
+      name: "a shelf that is gone, both changed and one unconfirmed",
+      shelf: live,
+      draft: {
+        title: "新",
+        expiresDays: 7,
+        unconfirmed: { title: "新" },
+        gone: true,
+      },
+      expected: null,
+    },
   ])("is $expected for $name", ({ shelf, draft, expected }) => {
     const { title, expiresDays } = shelf;
 
@@ -289,6 +304,8 @@ describe("isDefiniteRefusal", () => {
     "NOT_FOUND",
     "SHELF_NOT_FOUND",
     "PUBLIC_LINK_MISSING",
+    "MAX_SHELVES_REACHED",
+    "USER_NOT_FOUND",
     "PAYLOAD_TOO_LARGE",
     "RATE_LIMITED",
     "AUTH_REFRESH_RATE_LIMITED",
@@ -310,6 +327,96 @@ describe("isDefiniteRefusal", () => {
     ].map((code) => ({ name: code, error: new ApiError(code, "refused") })),
   ])("is false for $name", ({ error }) => {
     expect(isDefiniteRefusal(error)).toBe(false);
+  });
+});
+
+describe("isShelfMissing", () => {
+  it.each([
+    { error: new ApiError("SHELF_NOT_FOUND", "gone"), expected: true },
+    // The account or the route, not this shelf.
+    { error: new ApiError("NOT_FOUND", "no such route"), expected: false },
+    { error: { code: "SHELF_NOT_FOUND" }, expected: false },
+    { error: new WriteTimeoutError(), expected: false },
+  ])("is $expected for $error", ({ error, expected }) => {
+    expect(isShelfMissing(error)).toBe(expected);
+  });
+});
+
+/** Whether 返回 must say that something was not saved. */
+describe("isEditLost", () => {
+  const NOW = 1000;
+  const stored = { title: "書櫃", expiresDays: 30, expiresAt: NOW + 1 };
+  const same = { title: "書櫃", expiresDays: 30 };
+  const answered = (
+    outcome: EditResult["outcome"],
+    isAction: boolean,
+  ): EditResult[] => [{ outcome, isAction, message: "" }];
+
+  it.each([
+    {
+      name: "a changed title",
+      results: [],
+      draft: { ...same, title: "新", gone: true },
+      expected: true,
+    },
+    {
+      name: "a changed expiry",
+      results: [],
+      draft: { ...same, expiresDays: 7, gone: true },
+      expected: true,
+    },
+    {
+      name: "a refused button press, nothing else changed",
+      results: answered("gone", true),
+      draft: { ...same, gone: true },
+      expected: true,
+    },
+    {
+      name: "a refused save whose field is back to the stored value",
+      results: answered("gone", false),
+      draft: { ...same, unconfirmed: { title: "新" }, gone: true },
+      expected: false,
+    },
+    {
+      name: "a button press that was saved before the shelf went missing",
+      results: answered("saved", true),
+      draft: { ...same, gone: true },
+      expected: false,
+    },
+    {
+      name: "a changed title on a shelf that is still there",
+      results: [],
+      draft: { ...same, title: "新" },
+      expected: false,
+    },
+  ])("is $expected for $name", ({ results, draft, expected }) => {
+    expect(isEditLost(results, stored, draft, NOW)).toBe(expected);
+  });
+
+  it("does not count the drafted expiry of an expired shelf", () => {
+    const draft = { ...same, expiresDays: 7, gone: true };
+
+    expect(isEditLost([], { ...stored, expiresAt: NOW }, draft, NOW)).toBe(
+      false,
+    );
+  });
+});
+
+describe("confirmedDraft", () => {
+  it("takes the stored title for the one sent, and settles every doubt about the shelf", () => {
+    const draft = {
+      title: "書櫃\u200b",
+      expiresDays: 7,
+      unconfirmed: { expiresDays: 7 },
+      gone: true,
+    };
+
+    expect(confirmedDraft(draft, { title: "書櫃\u200b" }, SHELF)).toEqual({
+      title: SHELF.title,
+      expiresDays: 7,
+      unconfirmed: undefined,
+      gone: undefined,
+    });
   });
 });
 

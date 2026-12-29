@@ -45,15 +45,16 @@ export class SerialWriteQueue {
     return run;
   }
 
-  /** Resolves (never rejects) once every write queued so far has settled, or after `maxWaitMs`. */
-  idle(maxWaitMs?: number): Promise<void> {
-    const settled = this.tail;
+  /** Resolves (never rejects) `true` once every write queued so far has settled, whatever its result,
+   *  or `false` when `maxWaitMs` ran out first. */
+  idle(maxWaitMs?: number): Promise<boolean> {
+    const settled = this.tail.then(() => true);
     if (maxWaitMs === undefined) return settled;
     return new Promise((resolve) => {
-      const timer = setTimeout(resolve, maxWaitMs);
+      const timer = setTimeout(() => resolve(false), maxWaitMs);
       void settled.then(() => {
         clearTimeout(timer);
-        resolve();
+        resolve(true);
       });
     });
   }

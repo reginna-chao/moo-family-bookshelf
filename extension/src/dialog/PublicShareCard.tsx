@@ -12,7 +12,6 @@ import {
   PublicShareErrorNotice,
   PublicShareWarning,
 } from "./PublicShareNotices";
-import { publicShelfErrorMessage } from "./publicShareMessages";
 
 export interface PublicShareCardProps {
   shelf: PublicShelf;
@@ -20,7 +19,10 @@ export interface PublicShareCardProps {
   link: string;
   /** Just created: marked until the user leaves the list. */
   fresh: boolean;
+  /** Why its last reopening was refused, or `""`. */
+  refusal: string;
   onEdit: () => void;
+  /** Never rejects. */
   onReopen: () => Promise<void>;
 }
 
@@ -47,42 +49,37 @@ export function PublicShareCard({
   books,
   link,
   fresh,
+  refusal,
   onEdit,
   onReopen,
 }: PublicShareCardProps) {
   const [copied, markCopied] = useTimedFlag(2000);
   const [reopening, setReopening] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [copyError, setCopyError] = useState("");
   const isMounted = useIsMounted();
 
   const { title } = shelf;
+  // One slot is enough: only an expired card reopens, and only a live one copies.
+  const errorMsg = refusal || copyError;
   const expired = isShelfExpired(shelf, Date.now());
   const bookCount = visibleShelfBooks(shelf, books).length;
 
   const handleCopy = async () => {
-    setErrorMsg("");
+    setCopyError("");
     try {
       await navigator.clipboard.writeText(link);
       if (isMounted()) markCopied();
     } catch {
       if (isMounted()) {
-        setErrorMsg("複製失敗，請按「編輯」，手動選取裡面的連結");
+        setCopyError("複製失敗，請按「編輯」，手動選取裡面的連結");
       }
     }
   };
 
   const handleReopen = async () => {
-    setErrorMsg("");
     setReopening(true);
-    let failure = "";
-    try {
-      await onReopen();
-    } catch (e) {
-      failure = publicShelfErrorMessage(e, "重新開放失敗");
-    }
-    if (!isMounted()) return;
-    setErrorMsg(failure);
-    setReopening(false);
+    await onReopen();
+    if (isMounted()) setReopening(false);
   };
 
   return (

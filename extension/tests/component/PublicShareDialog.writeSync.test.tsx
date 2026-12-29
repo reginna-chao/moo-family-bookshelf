@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@/api/client";
 import {
+  EARLIER_WRITES_NOTICE,
+  LIST_REREAD_NOTICE,
   publicShelfSaveErrorMessage,
   UNSAVED_NOTICE,
 } from "@/dialog/publicShareMessages";
@@ -33,7 +35,8 @@ import {
  * writes at once lose one of them, and KV takes one write per second per key: one write at a time, the
  * next at least 1.1 s after the previous reply. The queue belongs to the page, not to the dialog — a
  * deletion the user confirmed is sent even when the window is closed first, and a window opened again
- * waits for it (5 s at most) before reading the list.
+ * waits for it (5 s at most) before reading the list. After 5 s it reads anyway, says so, and reads
+ * once more when the queue is done (all the endings: `PublicShareDialog.recheck.test.tsx`).
  *
  * Fake timers run in every case, so `findBy*` / `waitFor` are forbidden here. `settle()` flushes
  * effects and replies, `settle(ms)` also lets time pass; `installShelfClock` runs the queue dry
@@ -459,26 +462,32 @@ describe("PublicShareDialog · one write at a time", () => {
     expect(cardOf("乙")).not.toHaveTextContent("已過期");
   });
 
-  it("gives up on a silent write after 30 s, says so, and sends the next", async () => {
+  it("gives up on a silent write after 30 s, sends the next, then reads the list again", async () => {
     const { server, sentTo } = await openTwoExpired();
     const silent = holdNext(server.updatePublicShelf);
     await press("重新開放「甲」");
     await press("重新開放「乙」");
 
     await settle(29_999);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(button("重新開放「甲」")).toHaveTextContent("重新開放中…");
     await settle(1);
-    expect(within(cardOf("甲")).getByRole("alert")).toHaveTextContent(
-      "不確定有沒有存成功，請重新開啟視窗確認。",
-    );
+    // The cards may be wrong now, so they are gone until the list is read again.
+    expect(screen.getByText("載入中...")).toBeInTheDocument();
+    expect(screen.queryByText("甲")).not.toBeInTheDocument();
     expect(sentTo()).toEqual(["s1"]);
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(1);
 
     await settle(WRITE_GAP_MS);
     expect(sentTo()).toEqual(["s1", "s2"]);
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(LIST_REREAD_NOTICE)).toBeInTheDocument();
+    expect(cardOf("甲")).toHaveTextContent("已過期");
+    expect(cardOf("乙")).not.toHaveTextContent("已過期");
 
     // The late reply changes nothing on screen.
     await silent.pass();
     expect(cardOf("甲")).toHaveTextContent("已過期");
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -527,8 +536,8 @@ describe("PublicShareDialog · closing with writes pending", () => {
     expect(screen.queryByText("乙")).not.toBeInTheDocument();
   });
 
-  it("waits at most 5 s for them", async () => {
-    const { server, unmount } = await confirmQueuedDeletion();
+  it("waits at most 5 s for them, then says so and reads again once they are done", async () => {
+    const { server, earlier, unmount } = await confirmQueuedDeletion();
     unmount();
     server.listPublicShelves.mockClear();
 
@@ -539,5 +548,15 @@ describe("PublicShareDialog · closing with writes pending", () => {
 
     expect(server.listPublicShelves).toHaveBeenCalledTimes(1);
     expect(cardOf("乙")).toBeInTheDocument();
+    expect(screen.getByText(EARLIER_WRITES_NOTICE)).toBeInTheDocument();
+
+    await earlier.pass();
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(1);
+    await settle(WRITE_GAP_MS);
+
+    expect(server.listPublicShelves).toHaveBeenCalledTimes(2);
+    expect(cardOf("甲")).not.toHaveTextContent("已過期");
+    expect(screen.queryByText("乙")).not.toBeInTheDocument();
+    expect(screen.queryByText(EARLIER_WRITES_NOTICE)).not.toBeInTheDocument();
   });
 });
