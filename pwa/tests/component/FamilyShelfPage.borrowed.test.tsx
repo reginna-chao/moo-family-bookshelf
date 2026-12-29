@@ -16,7 +16,11 @@ import {
 import { FamilyShelfPage } from "@/pages/FamilyShelfPage";
 import { FamilyDataProvider } from "@/hooks/useFamilyData";
 import { BoolFlag, BorrowStatus, type ApiClient } from "@/api/client";
-import { memberFilterTrigger, triggerCount } from "./helpers/memberFilter";
+import {
+  memberFilterTrigger,
+  menuOptionCount,
+  triggerCount,
+} from "./helpers/memberFilter";
 
 /**
  * Borrow marks on the family shelf, end to end below the ApiClient: the provider's initial load reads
@@ -273,6 +277,41 @@ describe("FamilyShelfPage — borrow marks", () => {
       "fam-1",
       expect.objectContaining({ bookId: REMEMBERED.bookId, ownerId: ALICE_ID }),
     );
+  });
+
+  it("keeps the mark and the 借閱過 count when a refresh no longer carries the returned record", async () => {
+    const { apiClient, getBorrowedBooks, createBorrowRequest } =
+      createMockApiClient({
+        borrowedBooks: vi.fn().mockResolvedValue({ data: [] }),
+        requests: [ownRequest(RETURNED.bookId, BorrowStatus.RETURNED)],
+      });
+    await renderShelf(apiClient);
+    expect(markOf(RETURNED.title)).toBe(BORROW_MARK_LABEL.borrowed);
+    expect(menuOptionCount(BORROWED_FILTER_LABEL)).toBe("1");
+
+    // The server trimmed the record; borrowing another book is what re-reads the list.
+    vi.mocked(apiClient.listBorrowRequests).mockResolvedValue([
+      ownRequest(NEVER.bookId, BorrowStatus.PENDING),
+    ]);
+    await act(async () => {
+      fireEvent.click(
+        within(cardOf(NEVER.title)).getByRole("button", { name: "申請借閱" }),
+      );
+    });
+
+    // 申請中 comes from the new list, so the trimmed reply is on screen.
+    expect(createBorrowRequest).toHaveBeenCalledTimes(1);
+    expect(apiClient.listBorrowRequests).toHaveBeenCalledTimes(2);
+    expect(
+      within(cardOf(NEVER.title)).getByRole("button", { name: "申請中" }),
+    ).toBeInTheDocument();
+    expect(getBorrowedBooks).toHaveBeenCalledTimes(1);
+
+    expect(markOf(RETURNED.title)).toBe(BORROW_MARK_LABEL.borrowed);
+    expect(menuOptionCount(BORROWED_FILTER_LABEL)).toBe("1");
+    selectFilter(BORROWED_FILTER_LABEL);
+    expect(triggerCount()).toBe("1");
+    expect(shownTitles()).toEqual([RETURNED.title]);
   });
 
   it("renders an empty 借閱過 view with a 0 count when nothing was borrowed", async () => {

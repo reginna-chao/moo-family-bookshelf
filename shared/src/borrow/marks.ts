@@ -15,10 +15,34 @@ export const BORROW_MARK_LABEL: Record<BorrowMark, string> = {
 export const BORROWED_FILTER_LABEL = "借閱過";
 
 /**
+ * Add the book ids of the viewer's own LENT / RETURNED requests to `seen`. Ids
+ * are never removed, other statuses and other borrowers add nothing, and the
+ * SAME `seen` comes back when there is nothing new, so a caller holding it in
+ * React state can tell that no update is needed.
+ */
+export function collectSeenLoanIds(
+  seen: ReadonlySet<string>,
+  requests: readonly BorrowRequest[],
+  userId: string,
+): ReadonlySet<string> {
+  const newIds = requests
+    .filter(
+      (request) =>
+        request.borrowerId === userId &&
+        (request.status === BorrowStatus.LENT ||
+          request.status === BorrowStatus.RETURNED) &&
+        !seen.has(request.bookId),
+    )
+    .map((request) => request.bookId);
+  return newIds.length === 0 ? seen : new Set([...seen, ...newIds]);
+}
+
+/**
  * Build the viewer's borrow marks, keyed by `bookId` — whoever lent the book,
  * so every family copy of it is marked. The viewer's own LENT requests are
  * `borrowing` and win over `borrowed`, which covers their RETURNED requests and
- * the ids the server remembers. Other statuses and other borrowers mark nothing.
+ * `rememberedIds`: the ids the server remembers plus any the caller has seen
+ * (`collectSeenLoanIds`). Other statuses and other borrowers mark nothing.
  */
 export function buildBorrowMarks(
   requests: readonly BorrowRequest[],

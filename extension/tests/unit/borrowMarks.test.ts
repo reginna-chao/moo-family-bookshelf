@@ -3,6 +3,7 @@ import {
   BORROWED_FILTER_LABEL,
   BORROW_MARK_LABEL,
   buildBorrowMarks,
+  collectSeenLoanIds,
   countBorrowMarked,
   markForBook,
   type BorrowMark,
@@ -150,6 +151,80 @@ describe("buildBorrowMarks", () => {
 
   it("marks nothing for empty inputs", () => {
     expect(buildBorrowMarks([], [], VIEWER).size).toBe(0);
+  });
+});
+
+describe("collectSeenLoanIds", () => {
+  const byStatus: Array<{ status: BorrowStatus; name: string; adds: boolean }> =
+    [
+      { status: BorrowStatus.PENDING, name: "pending", adds: false },
+      { status: BorrowStatus.LENT, name: "lent", adds: true },
+      { status: BorrowStatus.RETURNED, name: "returned", adds: true },
+      { status: BorrowStatus.REJECTED, name: "rejected", adds: false },
+      { status: BorrowStatus.CANCELLED, name: "cancelled", adds: false },
+    ];
+
+  it("covers every borrow status in the table", () => {
+    const all = Object.values(BorrowStatus).filter(
+      (v): v is BorrowStatus => typeof v === "number",
+    );
+    expect(byStatus.map((row) => row.status).sort()).toEqual(all.sort());
+  });
+
+  it.each(byStatus)(
+    "adds the viewer's own request only when it is a loan ($name: $adds)",
+    ({ status, adds }) => {
+      const seen = collectSeenLoanIds(new Set(), [request({ status })], VIEWER);
+      expect([...seen]).toEqual(adds ? [BOOK] : []);
+    },
+  );
+
+  it.each(byStatus)("never adds another borrower's $name request", (row) => {
+    const requests = [
+      request({ status: row.status, borrowerId: "sibling", ownerId: VIEWER }),
+    ];
+    expect([...collectSeenLoanIds(new Set(), requests, VIEWER)]).toEqual([]);
+  });
+
+  it("adds new ids to the ones already seen, each once, without touching its input", () => {
+    const seen: ReadonlySet<string> = new Set([BOOK]);
+    const next = collectSeenLoanIds(
+      seen,
+      [
+        request({ requestId: "again" }),
+        request({ requestId: "new-1", bookId: OTHER_BOOK }),
+        request({
+          requestId: "new-2",
+          bookId: OTHER_BOOK,
+          status: BorrowStatus.RETURNED,
+        }),
+      ],
+      VIEWER,
+    );
+
+    expect([...next]).toEqual([BOOK, OTHER_BOOK]);
+    expect(next).not.toBe(seen);
+    expect([...seen]).toEqual([BOOK]);
+  });
+
+  it.each([
+    { name: "no requests at all", requests: [] },
+    {
+      name: "only loans already seen",
+      requests: [request(), request({ status: BorrowStatus.RETURNED })],
+    },
+    {
+      name: "only a request that is not a loan",
+      requests: [request({ bookId: OTHER_BOOK, status: BorrowStatus.PENDING })],
+    },
+    {
+      name: "only another borrower's loan",
+      requests: [request({ bookId: OTHER_BOOK, borrowerId: "sibling" })],
+    },
+  ])("returns the very same set for $name", ({ requests }) => {
+    const seen: ReadonlySet<string> = new Set([BOOK]);
+    expect(collectSeenLoanIds(seen, requests, VIEWER)).toBe(seen);
+    expect([...seen]).toEqual([BOOK]);
   });
 });
 
