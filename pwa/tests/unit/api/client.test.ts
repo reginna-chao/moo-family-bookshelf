@@ -346,6 +346,42 @@ describe("ApiClient", () => {
     });
   });
 
+  // The same `borrowedBooksApi` as the Extension's client; its checks are in
+  // extension/tests/unit/borrowedBooksValidation.test.ts.
+  describe("borrowedBooks", () => {
+    it("GETs /api/user/:id/borrowed-books and returns the validated ids", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ data: { bookIds: ["210000000000001", "short"] } }),
+      );
+
+      const result = await client.borrowedBooks.get(USER_1);
+
+      expect(mockFetch).toHaveBeenCalledOnce();
+      const [url, init] = mockFetch.mock.calls[0];
+      expect(url).toBe(
+        `https://api.example.com/api/user/${USER_1}/borrowed-books`,
+      );
+      expect(init?.method ?? "GET").toBe("GET");
+      expect(result).toEqual({ data: ["210000000000001"] });
+      warn.mockRestore();
+    });
+
+    it("passes an older server's 404 through as an error envelope", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse(
+          { error: { code: "NOT_FOUND", message: "Not Found" } },
+          404,
+        ),
+      );
+
+      const result = await client.borrowedBooks.get(USER_1);
+
+      expect(result.error?.code).toBe("NOT_FOUND");
+      expect(result.data).toBeUndefined();
+    });
+  });
+
   describe("patchPersonalBooks", () => {
     it("should call PATCH /api/user/:id/books with a { changes } body", async () => {
       mockFetch.mockResolvedValueOnce(

@@ -31,8 +31,8 @@ import { hashAuthToken } from "../../src/utils/crypto";
  *
  * THE STAGES (`deleteAccountKeys`, `src/services/accountDeletion.ts`), each awaited
  * before the next: (0) the deleting mark `token:deleting:{id}` (#468), never cleared
- * here, (1) `public:{token}`s, (2) `user:` / `newbookdefault:` / `settings:` / `push:` /
- * `otp:`,
+ * here, (1) `public:{token}`s, (2) `user:` / `newbookdefault:` / `settings:` /
+ * `borrowedbooks:` / `push:` / `otp:`,
  * (3) `publicshelves:`, (4) the other tokens, strict listing, (5) `member:`,
  * (6) mark `token:deleted:{hash}`, fail-open, (7) `auth:`, (8) `verify:`,
  * (9) presented `token:`, then its index, fail-open.
@@ -56,9 +56,10 @@ import { hashAuthToken } from "../../src/utils/crypto";
  * `list` failure of stage 4 the same way: a spy over `createMockKV()`.
  *
  * FIXTURES. Accounts go through the real routes, so `tokenidx:` and `publicshelves:`
- * exist as in production; only `otp:` and `push:` are written directly: a PIN save would
- * delete the first, and the second needs VAPID keys this suite does not configure. Each account is the sole owner of a family, so the first attempt also
- * dissolves it; the non-owner branch has its own case. Requests run with `DEV_MODE`
+ * exist as in production; only `otp:`, `push:` and `borrowedbooks:` are written directly:
+ * a PIN save would delete the first, the second needs VAPID keys this suite does not
+ * configure, and the third needs a second member's book (`borrowedBooksMemory.test.ts`).
+ * Each account is the sole owner of a family, so the first attempt also dissolves it; the non-owner branch has its own case. Requests run with `DEV_MODE`
  * (rate limits are not under test), so `ratelimit:` keys are ignored when counting
  * what is left.
  *
@@ -116,6 +117,7 @@ interface AccountKeys {
   user: string;
   newBookDefault: string;
   accountSettings: string;
+  borrowedBooks: string;
   push: string;
   otp: string;
   pointer: string;
@@ -194,6 +196,7 @@ async function keysOf(
     user: kvKeys.user(USER),
     newBookDefault: kvKeys.newBookDefault(USER),
     accountSettings: kvKeys.accountSettings(USER),
+    borrowedBooks: kvKeys.borrowedBooks(USER),
     push: kvKeys.pushSubscriptions(USER),
     otp: kvKeys.otp(USER),
     pointer: kvKeys.publicShelves(USER),
@@ -255,6 +258,10 @@ async function seedAccount(method: Method): Promise<Account> {
     JSON.stringify({ subscriptions: [] }),
     { expirationTtl: 2592000 },
   );
+  await kv.put(
+    kvKeys.borrowedBooks(USER),
+    JSON.stringify({ bookIds: [BOOK.bookId] }),
+  );
   const others = [await mintOtherDevice(), await mintOtherDevice()];
   return {
     token,
@@ -300,6 +307,7 @@ function stagesOf(keys: AccountKeys): [number, string[]][] {
         keys.user,
         keys.newBookDefault,
         keys.accountSettings,
+        keys.borrowedBooks,
         keys.push,
         keys.otp,
       ],
@@ -395,6 +403,7 @@ const FAILURES: {
   { label: "user:", stage: 2, key: (k) => k.user },
   { label: "newbookdefault:", stage: 2, key: (k) => k.newBookDefault },
   { label: "settings:", stage: 2, key: (k) => k.accountSettings },
+  { label: "borrowedbooks:", stage: 2, key: (k) => k.borrowedBooks },
   { label: "push:", stage: 2, key: (k) => k.push },
   { label: "otp:", stage: 2, key: (k) => k.otp },
   { label: "publicshelves:", stage: 3, key: (k) => k.pointer },
@@ -456,6 +465,7 @@ describe("DELETE /api/user/:id, write order of a clean run", () => {
         `delete ${keys.user}`,
         `delete ${keys.newBookDefault}`,
         `delete ${keys.accountSettings}`,
+        `delete ${keys.borrowedBooks}`,
         `delete ${keys.push}`,
         `delete ${keys.otp}`,
       ],

@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import { Users, UsersRound, User, Heart, EyeOff } from "lucide-react";
+import {
+  Users,
+  UsersRound,
+  User,
+  Heart,
+  BookCheck,
+  EyeOff,
+} from "lucide-react";
+import { BORROWED_FILTER_LABEL } from "moo-family-bookshelf-shared/borrow/marks";
 import type { FamilyShelfMemberBooks } from "moo-family-bookshelf-shared/familyShelf/prefRefs";
 import { countVisibleByMemberScope } from "moo-family-bookshelf-shared/familyShelf/memberScopeCounts";
 
@@ -8,6 +16,9 @@ export const HIDDEN_FILTER_VALUE = "__hidden__";
 
 /** Sentinel filter value for the cross-everyone favorites view. */
 export const FAVORITE_FILTER_VALUE = "__favorite__";
+
+/** Sentinel filter value for the cross-everyone view of books the viewer borrowed. */
+export const BORROWED_FILTER_VALUE = "__borrowed__";
 
 export type MemberFilterValue = "all-except-self" | "all" | string;
 
@@ -23,14 +34,16 @@ export interface MemberOption {
 
 /**
  * Build the member-filter options. Ordering is fixed:
- * all / all-except-self / self / each other member with books / favorite / hidden.
- * Each `value` is unique and doubles as the React key.
- * Member-scope counts exclude hidden books; favorite / hidden keep their totals.
+ * all / all-except-self / self / each other member with books / favorite /
+ * borrowed / hidden. Each `value` is unique and doubles as the React key.
+ * Member-scope counts exclude hidden books; favorite / borrowed / hidden keep
+ * their totals.
  */
 export function buildOptions(
   members: MemberInfo[],
   userId: string,
   favoriteCount: number,
+  borrowedCount: number,
   hiddenCount: number,
   hiddenRefs: ReadonlySet<string>,
 ): MemberOption[] {
@@ -69,6 +82,12 @@ export function buildOptions(
       label: "我的最愛",
       icon: <Heart size={16} aria-hidden="true" />,
       count: favoriteCount,
+    },
+    {
+      value: BORROWED_FILTER_VALUE,
+      label: BORROWED_FILTER_LABEL,
+      icon: <BookCheck size={16} aria-hidden="true" />,
+      count: borrowedCount,
     },
     {
       value: HIDDEN_FILTER_VALUE,

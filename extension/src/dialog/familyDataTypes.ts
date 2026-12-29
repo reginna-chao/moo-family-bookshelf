@@ -7,6 +7,7 @@ import type {
   FamilyMember,
   FamilyBookshelf,
 } from "../api/client";
+import type { BorrowMark } from "moo-family-bookshelf-shared/borrow/marks";
 
 /** Member bookshelf for family shelf display */
 export interface MemberBooks {
@@ -56,6 +57,8 @@ export interface FamilyDataState {
   /** Set a request's status locally after a successful PATCH, without re-fetching: a KV
    *  read-after-write could clobber the confirmed state with stale data. */
   applyBorrowStatus: (requestId: string, status: BorrowStatus) => void;
+  /** The viewer's 借閱中 / 借閱過 marks by bookId (see `./useBorrowMarks`). */
+  borrowMarks: ReadonlyMap<string, BorrowMark>;
 
   /** Refresh functions for child components */
   refreshMembers: () => Promise<void>;

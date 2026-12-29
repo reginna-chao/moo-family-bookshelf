@@ -10,6 +10,7 @@ import {
 } from "../kv/schema";
 import { isValidFamilyId } from "../utils/validation";
 import { summarizeErrorForLog } from "../utils/errorLog";
+import { isLoan } from "./borrowedBooks";
 
 /** A family's borrow requests, plus where they were read from. */
 export interface BorrowIndexRead {
@@ -28,12 +29,16 @@ export interface BorrowIndexTrim {
   dropped: BorrowRequest[];
 }
 
-/** What a departure settlement changed. Counts only, for logging and tests. */
+/** What a departure settlement changed, plus the records the caller hands to `rememberLoans`. */
 export interface BorrowDepartureSettlement {
   /** PENDING requests flipped to CANCELLED because the member is leaving. */
   cancelled: number;
   /** Terminal records removed from the index because the member borrowed them. */
   evicted: number;
+  /** The leaver's LENT / RETURNED records as borrower, collected before the purge; set even when nothing changed. */
+  loans: BorrowRequest[];
+  /** Records `writeBorrowIndex` trimmed (another borrower's history); empty when nothing was written. */
+  dropped: BorrowRequest[];
 }
 
 /**
@@ -269,6 +274,10 @@ export async function writeBorrowIndex(
  * Writes NOTHING when neither step changed anything — a family with no records
  * of the departing member stays exactly as it was, legacy shape included.
  *
+ * Returns the leaver's own loans and the records the trim dropped, because once
+ * this resolves the index no longer holds them: the caller must hand them to
+ * `rememberLoans` before anything else that can fail.
+ *
  * Order is the module's standing rule: the index put lands first
  * (`writeBorrowIndex`), the pointer deletes after, so no index entry is ever
  * left without its pointer.
@@ -279,8 +288,11 @@ export async function settleDepartingBorrower(
   userId: string,
 ): Promise<BorrowDepartureSettlement> {
   const { requests } = await readBorrowIndex(kv, familyId);
-  if (requests.length === 0) return { cancelled: 0, evicted: 0 };
+  if (requests.length === 0) {
+    return { cancelled: 0, evicted: 0, loans: [], dropped: [] };
+  }
 
+  const loans = requests.filter((r) => r.borrowerId === userId && isLoan(r));
   const now = new Date().toISOString();
   let cancelled = 0;
 
@@ -307,15 +319,15 @@ export async function settleDepartingBorrower(
   }
 
   if (cancelled === 0 && evicted.length === 0) {
-    return { cancelled: 0, evicted: 0 };
+    return { cancelled: 0, evicted: 0, loans, dropped: [] };
   }
 
-  await writeBorrowIndex(kv, familyId, kept);
+  const { dropped } = await writeBorrowIndex(kv, familyId, kept);
   // `writeBorrowIndex` only deletes what ITS trim dropped; the departure
   // evictions never reach the trim, so their pointers are deleted here.
   await deleteBorrowPointers(kv, evicted);
 
-  return { cancelled, evicted: evicted.length };
+  return { cancelled, evicted: evicted.length, loans, dropped };
 }
 
 /**
@@ -337,28 +349,37 @@ export async function settleDepartingBorrower(
  * family record points at — the same state a pre-existing dissolve left behind.
  * The pointer deletes stay fail-open for the same reason they are elsewhere.
  *
- * No-op when the index key is absent.
+ * `onRecords` receives the stored records after the read and before any delete,
+ * so a failed delete cannot lose them; `[]` for a legacy index (only ids are
+ * known) or a corrupted container. It must not throw.
+ *
+ * No-op when the index key is absent (`onRecords` is not called).
  */
 export async function deleteBorrowIndex(
   kv: KVNamespace,
   familyId: string,
+  onRecords?: (records: BorrowRequest[]) => void,
 ): Promise<void> {
   const stored = await kv.get(kvKeys.borrowsByFamily(familyId), "json");
 
   if (stored === null) return;
 
+  onRecords?.(storedRecords(stored));
   await deleteBorrowPointers(kv, enumerateRequestIds(stored));
   await kv.delete(kvKeys.borrowsByFamily(familyId));
 }
 
-/** The requestIds a stored index names, in EITHER shape. Takes the unvalidated `unknown`: a corrupted
- *  container yields no ids instead of throwing — its key is deleted anyway, the family is dissolving. */
+/** The records a stored index holds. Takes the unvalidated `unknown`: a legacy index (ids only) or a corrupted
+ *  container yields none instead of throwing. */
+function storedRecords(stored: unknown): BorrowRequest[] {
+  return Array.isArray(stored) && !isLegacyBorrowIndex(stored) ? stored : [];
+}
+
+/** The requestIds a stored index names, in EITHER shape. A corrupted container yields no ids — its key is deleted
+ *  anyway, the family is dissolving. */
 function enumerateRequestIds(stored: unknown): string[] {
   if (isLegacyBorrowIndex(stored)) return stored;
-  if (!Array.isArray(stored)) return [];
-
-  const records: BorrowRequest[] = stored;
-  return records.map((request) => request.requestId);
+  return storedRecords(stored).map((request) => request.requestId);
 }
 
 /**

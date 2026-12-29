@@ -15,6 +15,7 @@ export const PREFIXES = [
   "public:",
   "borrow:",
   "borrows:family:",
+  "borrowedbooks:",
   "newbookdefault:",
   "settings:",
   "kicked:",

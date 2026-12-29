@@ -26,6 +26,18 @@ export function FamilyShelfError({ message, onRetry }: FamilyShelfErrorProps) {
   );
 }
 
+/** Subtle, non-blocking banner shown when a prefs flush fails; auto-clears on next success. */
+export function PrefsSyncFailedNotice() {
+  return (
+    <div
+      role="status"
+      className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-snug text-amber-800"
+    >
+      ⚠️ 收藏與隱藏暫時無法同步。再按一次可重試，重新整理會失去未存的變更。
+    </div>
+  );
+}
+
 export function FamilyShelfEmpty() {
   return (
     <div className="p-4 text-center">

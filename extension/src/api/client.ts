@@ -6,7 +6,6 @@ import { validateEndpointUrl } from "moo-family-bookshelf-shared/api/endpointUrl
 import { safeErrorText } from "moo-family-bookshelf-shared/api/safeErrorText";
 import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import {
-  sanitizeBorrowRequestText,
   sanitizeFamilyBookshelfText,
   sanitizeFamilyGroupText,
   sanitizeMemberText,
@@ -17,6 +16,7 @@ import {
 } from "moo-family-bookshelf-shared/api/entityText";
 import { fetchVersion } from "moo-family-bookshelf-shared/api/versionFetch";
 import { accountSettingsApi } from "moo-family-bookshelf-shared/api/accountSettings";
+import { borrowedBooksApi } from "moo-family-bookshelf-shared/borrow/borrowedBooks";
 import { DEFAULT_API_ENDPOINT, TOKEN_EXPIRES_AT_KEY } from "../constants";
 
 /**
@@ -29,7 +29,6 @@ export { validateEndpointUrl };
 
 import type {
   ApiResponse,
-  BorrowRequest,
   CreateBorrowPayload,
   FamilyBookshelf,
   FamilyGroup,
@@ -44,10 +43,10 @@ import type {
   VerifyInfo,
   VersionInfo,
 } from "./types";
-import { ApiError, BorrowStatus, type BoolFlag } from "./types";
+import { ApiError, type BoolFlag, type BorrowStatus } from "./types";
 import type { FamilyRemovedInfo, ReauthInfo } from "./auth-refresh";
+import { borrowRequestApi } from "./borrowRequestApi";
 import { ApiTransport } from "./transport";
-import { sanitizeBorrowRequests } from "moo-family-bookshelf-shared/borrow/validation";
 import {
   sanitizeFamilyMember,
   sanitizeFamilyMembersResponse,
@@ -247,6 +246,11 @@ export class ApiClient {
     patch: (path, body) => this.patch<unknown>(path, body),
   });
 
+  /** Ids this account has borrowed; `shared/borrow/borrowedBooks` validates the reply. */
+  readonly borrowedBooks = borrowedBooksApi({
+    get: (path) => this.get<unknown>(path),
+  });
+
   /** Read as `unknown`; structure layer (coerces each book's `BoolFlag` fields) then text layer, on
    *  the whole envelope. See docs/architecture.md → 伺服器回傳資料的檢查 and → API client 的回應處理. */
   async getPersonalBooks(userId: string): Promise<ApiResponse<PersonalBooks>> {
@@ -437,32 +441,26 @@ export class ApiClient {
 
   // --- Borrow Requests (v1.1.0) ---
 
-  async createBorrowRequest(
-    familyId: string,
-    payload: CreateBorrowPayload,
-  ): Promise<BorrowRequest> {
-    const res = await this.post<BorrowRequest>(
-      `/api/family/${familyId}/borrow`,
-      payload,
-    );
-    return sanitizeRecord(this.unwrap(res), sanitizeBorrowRequestText);
+  /** The requests themselves live in `./borrowRequestApi`; the methods below keep their names. */
+  private readonly borrow = borrowRequestApi(
+    {
+      get: <T>(path: string) => this.get<T>(path),
+      post: <T>(path: string, body?: unknown) => this.post<T>(path, body),
+      patch: <T>(path: string, body?: unknown) => this.patch<T>(path, body),
+    },
+    (res) => this.unwrap(res),
+  );
+
+  createBorrowRequest(familyId: string, payload: CreateBorrowPayload) {
+    return this.borrow.create(familyId, payload);
   }
 
-  /** Read as `unknown` until `sanitizeBorrowRequests` checks it; `unwrap` runs first, owning the
-   *  envelope contract (`ApiError` on `error`, `EMPTY_RESPONSE` on missing data). */
-  async listBorrowRequests(familyId: string): Promise<BorrowRequest[]> {
-    const res = await this.get<unknown>(`/api/family/${familyId}/borrow`);
-    return sanitizeBorrowRequests(this.unwrap(res));
+  listBorrowRequests(familyId: string) {
+    return this.borrow.list(familyId);
   }
 
-  async updateBorrowStatus(
-    requestId: string,
-    status: BorrowStatus,
-  ): Promise<BorrowRequest> {
-    const res = await this.patch<BorrowRequest>(`/api/borrow/${requestId}`, {
-      status,
-    });
-    return sanitizeRecord(this.unwrap(res), sanitizeBorrowRequestText);
+  updateBorrowStatus(requestId: string, status: BorrowStatus) {
+    return this.borrow.updateStatus(requestId, status);
   }
 
   /** Read as `unknown` until `sanitizeFamilyMember` checks it (`unwrap` first); an unusable payload

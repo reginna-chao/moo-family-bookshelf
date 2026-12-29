@@ -6,6 +6,15 @@ import { LazyCover } from "./LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
+
+const BORROW_BADGE_CLASS: Record<BorrowMark, string> = {
+  borrowing: "moo-book-row__borrow-badge moo-book-row__borrow-badge--borrowing",
+  borrowed: "moo-book-row__borrow-badge moo-book-row__borrow-badge--borrowed",
+};
 
 export interface FamilyBookRowProps {
   book: BookWithMember;
@@ -83,6 +92,11 @@ export function FamilyBookRow({
         </div>
         {book.author && (
           <div className="moo-book-row__author">{book.author}</div>
+        )}
+        {book.borrowMark && (
+          <div className={BORROW_BADGE_CLASS[book.borrowMark]}>
+            {BORROW_MARK_LABEL[book.borrowMark]}
+          </div>
         )}
         {isMobile && (
           <span className="moo-book-row__member moo-book-row__member--stacked">

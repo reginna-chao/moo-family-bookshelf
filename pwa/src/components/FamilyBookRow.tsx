@@ -7,11 +7,22 @@ import { LazyCover } from "@/components/LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
+
+const BORROW_PILL_COLOR: Record<BorrowMark, string> = {
+  borrowing: "bg-amber-100 text-amber-800",
+  borrowed: "bg-gray-200 text-gray-700",
+};
 
 export interface FamilyBookRowBook extends BookEntry {
   memberName: string;
   ownerId: string;
   isUpdated: BoolFlag;
+  /** The viewer's borrow mark on this copy; absent = never borrowed. */
+  borrowMark?: BorrowMark;
 }
 
 export interface FamilyBookRowProps {
@@ -88,6 +99,13 @@ export function FamilyBookRow({
           {book.title}
         </p>
         <p className="text-xs text-gray-500 truncate">{book.author}</p>
+        {book.borrowMark && (
+          <p
+            className={`w-fit mt-0.5 text-xs font-semibold px-1.5 rounded-full leading-4 ${BORROW_PILL_COLOR[book.borrowMark]}`}
+          >
+            {BORROW_MARK_LABEL[book.borrowMark]}
+          </p>
+        )}
       </div>
       <span className="text-xs text-blue-500 bg-blue-50 px-1.5 py-0.5 rounded-full flex-shrink-0 whitespace-nowrap">
         {book.memberName}

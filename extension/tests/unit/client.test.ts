@@ -904,6 +904,35 @@ describe("ApiClient", () => {
     });
   });
 
+  // `borrowedBooksApi` (shared/src/borrow/borrowedBooks.ts); its checks: borrowedBooksValidation.test.ts.
+  describe("borrowedBooks", () => {
+    const userId = "b".repeat(64);
+
+    it("GETs /api/user/:id/borrowed-books and returns the validated ids", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      globalThis.fetch = mockFetchSuccess({
+        bookIds: ["210000000000001", "short"],
+      });
+
+      const result = await client.borrowedBooks.get(userId);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0];
+      expect(url).toBe(`${MOCK_ENDPOINT}/api/user/${userId}/borrowed-books`);
+      expect((init as RequestInit | undefined)?.method ?? "GET").toBe("GET");
+      expect(result).toEqual({ data: ["210000000000001"] });
+      warn.mockRestore();
+    });
+
+    it("passes an older server's 404 through as an error envelope", async () => {
+      globalThis.fetch = mockFetchError("NOT_FOUND", "Not found", 404);
+
+      await expect(client.borrowedBooks.get(userId)).resolves.toEqual({
+        error: { code: "NOT_FOUND", message: "Not found" },
+      });
+    });
+  });
+
   // `checkVersion` now delegates to shared/src/api/versionFetch.ts (#460); its behaviour is unchanged.
   describe("checkVersion", () => {
     const VERSION = { apiVersion: 3, serverVersion: "1.8.0" };

@@ -88,6 +88,7 @@ async function seedAccount(): Promise<Seeded> {
   await kv.put(kvKeys.user(USER), JSON.stringify({ userId: USER, books: [] }));
   await kv.put(kvKeys.newBookDefault(USER), '{"newBookDefaultShared":1}');
   await kv.put(kvKeys.accountSettings(USER), '{"syncArchived":1}');
+  await kv.put(kvKeys.borrowedBooks(USER), '{"bookIds":["210439468000101"]}');
   await kv.put(kvKeys.pushSubscriptions(USER), '{"subscriptions":[]}');
   await kv.put(kvKeys.otp(USER), '{"code":"111111"}');
   await kv.put(kvKeys.member(USER), "ab12-cd34");
@@ -251,6 +252,11 @@ describe("wipeAccountData, one delete failing", () => {
     {
       label: "settings:",
       key: () => kvKeys.accountSettings(USER),
+      alsoKept: () => [],
+    },
+    {
+      label: "borrowedbooks:",
+      key: () => kvKeys.borrowedBooks(USER),
       alsoKept: () => [],
     },
     {

@@ -18,6 +18,15 @@ export function FamilyShelfError({ message, onRetry }: FamilyShelfErrorProps) {
   );
 }
 
+/** Subtle, non-blocking banner shown when a prefs flush fails; auto-clears on next success. */
+export function PrefsSyncFailedNotice() {
+  return (
+    <div role="status" className="moo-prefs-sync-notice">
+      ⚠️ 收藏與隱藏暫時無法同步。再按一次可重試，重新整理會失去未存的變更。
+    </div>
+  );
+}
+
 /** Empty state shown when no family member has shared any book. */
 export function FamilyShelfEmpty() {
   return (

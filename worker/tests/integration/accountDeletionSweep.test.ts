@@ -114,6 +114,7 @@ async function seedWrittenBack(userId: string, shareToken = SHARE_TOKEN) {
   await kv.put(kvKeys.publicShelf(shareToken), JSON.stringify({ userId }));
   await kv.put(kvKeys.newBookDefault(userId), '{"newBookDefaultShared":1}');
   await kv.put(kvKeys.accountSettings(userId), '{"syncArchived":1}');
+  await kv.put(kvKeys.borrowedBooks(userId), '{"bookIds":["210439468000101"]}');
   await kv.put(kvKeys.pushSubscriptions(userId), '{"subscriptions":[]}');
   await kv.put(kvKeys.otp(userId), '{"code":"111111"}');
   await kv.put(kvKeys.member(userId), "ab12-cd34");
@@ -127,6 +128,7 @@ async function expectNoData(userId: string, shareToken = SHARE_TOKEN) {
     kvKeys.publicShelf(shareToken),
     kvKeys.newBookDefault(userId),
     kvKeys.accountSettings(userId),
+    kvKeys.borrowedBooks(userId),
     kvKeys.pushSubscriptions(userId),
     kvKeys.otp(userId),
     kvKeys.member(userId),
@@ -351,6 +353,7 @@ describe.each(RUNNERS)("the sweep's cost via $via", ({ run }) => {
         kvKeys.publicShelf(SHARE_TOKEN),
         kvKeys.newBookDefault(ALICE),
         kvKeys.accountSettings(ALICE),
+        kvKeys.borrowedBooks(ALICE),
         kvKeys.pushSubscriptions(ALICE),
         kvKeys.otp(ALICE),
         kvKeys.member(ALICE),

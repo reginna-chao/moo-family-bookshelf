@@ -5,6 +5,10 @@ import React from "react";
 import { FamilyBookRow } from "@/components/FamilyBookRow";
 import type { FamilyBookRowBook } from "@/components/FamilyBookRow";
 import { BoolFlag } from "@/api/client";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
 
 /**
  * FamilyBookRow: the list-view row, its link attributes, the two server-supplied URL gates (cover
@@ -277,6 +281,37 @@ describe("FamilyBookRow", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "申請借閱" }));
       expect(onBorrowClick).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("borrow mark", () => {
+    it.each<{ mark: BorrowMark; other: BorrowMark }>([
+      { mark: "borrowing", other: "borrowed" },
+      { mark: "borrowed", other: "borrowing" },
+    ])(
+      "labels a $mark book with its own label only and still offers the borrow button",
+      ({ mark, other }) => {
+        render(
+          <FamilyBookRow
+            book={makeBook({ borrowMark: mark })}
+            showBorrowButton
+          />,
+        );
+
+        // String queries match the element's whole text, so neither label can pass for the other.
+        expect(screen.getByText(BORROW_MARK_LABEL[mark])).toBeInTheDocument();
+        expect(screen.queryByText(BORROW_MARK_LABEL[other])).toBeNull();
+        expect(screen.getByRole("button", { name: "申請借閱" })).toBeEnabled();
+      },
+    );
+
+    it("renders neither label on a book the viewer never borrowed", () => {
+      render(<FamilyBookRow book={makeBook()} showBorrowButton />);
+
+      expect(screen.getByText("測試書名")).toBeInTheDocument();
+      for (const label of Object.values(BORROW_MARK_LABEL)) {
+        expect(screen.queryByText(label)).toBeNull();
+      }
     });
   });
 

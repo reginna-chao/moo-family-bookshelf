@@ -6,6 +6,25 @@ import { OverflowMenu } from "@/components/OverflowMenu";
 import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
+
+/** Side-fold ribbon, 3px past the card's outer left edge. No z-index: it must
+ *  stay under the sticky notice and the bottom nav. */
+const RIBBON_CLASS =
+  "absolute top-2 -left-1 px-2 py-px rounded-r text-xs font-semibold leading-4 whitespace-nowrap pointer-events-none shadow-[0_1px_3px_rgba(0,0,0,0.2)]";
+
+/** The fold: a darker 5px triangle. It covers the card's border and overlaps the
+ *  cover by 1px, so no gap shows at fractional display scaling. */
+const RIBBON_FOLD_CLASS =
+  "before:content-[''] before:absolute before:top-full before:left-0 before:border-t-[5px] before:border-l-[5px] before:border-l-transparent";
+
+const RIBBON_COLOR: Record<BorrowMark, string> = {
+  borrowing: "bg-amber-400 text-amber-950 before:border-t-amber-700",
+  borrowed: "bg-gray-300 text-gray-800 before:border-t-gray-500",
+};
 
 export interface FamilyBookCardProps {
   book: BookWithMember;
@@ -61,14 +80,16 @@ export function FamilyBookCard({
   onFavoriteToggle,
 }: FamilyBookCardProps) {
   return (
-    <div className="block rounded-lg bg-white shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow">
+    <div className="relative block rounded-lg bg-white shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
       <a
         href={safeBookUrl(book.readmooUrl) || undefined}
         target="_blank"
         rel="noopener noreferrer"
-        className="block"
+        className="block rounded-t-[7px]"
       >
-        <div className="relative">
+        {/* The cover clips itself (7px = the card's radius inside its border):
+            the card must not, or the borrow ribbon would be cut off. */}
+        <div className="relative overflow-hidden rounded-t-[7px]">
           {/* Another member's cover comes from the server; filter it before it
               becomes an `<img src>` — LazyCover renders the fallback on "". */}
           <LazyCover
@@ -94,6 +115,14 @@ export function FamilyBookCard({
             </span>
           )}
         </div>
+        {/* Outside the cover wrapper, which clips; after it, so it paints on top. */}
+        {book.borrowMark && (
+          <span
+            className={`${RIBBON_CLASS} ${RIBBON_FOLD_CLASS} ${RIBBON_COLOR[book.borrowMark]}`}
+          >
+            {BORROW_MARK_LABEL[book.borrowMark]}
+          </span>
+        )}
         <div className="p-2">
           <p className="text-sm font-medium text-gray-900 truncate">
             {book.title}

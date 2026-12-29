@@ -8,6 +8,10 @@ import {
 } from "@/components/FamilyBookCard";
 import { BoolFlag } from "@/api/client";
 import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
 
 /**
  * `FamilyBookCard` is the GRID-layout twin of `FamilyBookRow` (the default view
@@ -26,7 +30,8 @@ import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
  * Scope of this file: the two server-data URL gates (cover and book link), plus
  * the borrow control's pending-state contract (#393) — nothing unless
  * `showBorrowButton`, else one disabled 「申請中」 button — mirrored on the
- * Extension side by extension/tests/component/BookCard.borrow-button.test.tsx.
+ * Extension side by extension/tests/component/BookCard.borrow-button.test.tsx, and the borrow ribbon,
+ * mirrored there by BookCard.borrow-mark.test.tsx.
  * The card's favorite and hide-menu behaviour is covered through
  * FamilyShelfPage's own suites.
  *
@@ -206,6 +211,34 @@ describe("FamilyBookCard", () => {
       expect(screen.getByText("測試書名")).toBeInTheDocument();
       expect(screen.getByText("測試作者")).toBeInTheDocument();
       expect(screen.getByText("Alice")).toBeInTheDocument();
+    });
+  });
+
+  describe("borrow mark", () => {
+    it.each<{ mark: BorrowMark; other: BorrowMark }>([
+      { mark: "borrowing", other: "borrowed" },
+      { mark: "borrowed", other: "borrowing" },
+    ])(
+      "labels a $mark book with its own label only and still offers the borrow button",
+      ({ mark, other }) => {
+        renderCard(makeBook({ borrowMark: mark }), {
+          showBorrowButton: true,
+        });
+
+        // String queries match the element's whole text, so neither label can pass for the other.
+        expect(screen.getByText(BORROW_MARK_LABEL[mark])).toBeInTheDocument();
+        expect(screen.queryByText(BORROW_MARK_LABEL[other])).toBeNull();
+        expect(screen.getByRole("button", { name: "申請借閱" })).toBeEnabled();
+      },
+    );
+
+    it("renders neither label on a book the viewer never borrowed", () => {
+      renderCard(makeBook(), { showBorrowButton: true });
+
+      expect(screen.getByText("測試書名")).toBeInTheDocument();
+      for (const label of Object.values(BORROW_MARK_LABEL)) {
+        expect(screen.queryByText(label)).toBeNull();
+      }
     });
   });
 

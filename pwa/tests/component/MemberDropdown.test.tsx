@@ -10,12 +10,14 @@ import {
 import React, { useState } from "react";
 import { MemberDropdown } from "@/components/MemberDropdown";
 import {
+  BORROWED_FILTER_VALUE,
   FAVORITE_FILTER_VALUE,
   HIDDEN_FILTER_VALUE,
   type MemberFilterValue,
 } from "@/hooks/useFamilyShelfBooks";
 import type { MemberBooks } from "@/hooks/useFamilyData";
 import { BoolFlag, type BookEntry } from "@/api/client";
+import { BORROWED_FILTER_LABEL } from "moo-family-bookshelf-shared/borrow/marks";
 import { familyPrefRef } from "moo-family-bookshelf-shared/familyShelf/prefRefs";
 import {
   memberFilterTrigger,
@@ -54,6 +56,7 @@ interface RenderArgs {
   value?: MemberFilterValue;
   onChange?: (value: MemberFilterValue) => void;
   favoriteCount?: number;
+  borrowedCount?: number;
   hiddenCount?: number;
   hiddenRefs?: ReadonlySet<string>;
 }
@@ -62,6 +65,7 @@ function dropdownElement({
   value = "all",
   onChange = vi.fn(),
   favoriteCount = 5,
+  borrowedCount = 6,
   hiddenCount = 4,
   hiddenRefs = new Set<string>(),
 }: RenderArgs = {}) {
@@ -72,6 +76,7 @@ function dropdownElement({
       value={value}
       onChange={onChange}
       favoriteCount={favoriteCount}
+      borrowedCount={borrowedCount}
       hiddenCount={hiddenCount}
       hiddenRefs={hiddenRefs}
     />
@@ -114,8 +119,8 @@ describe("MemberDropdown", () => {
     renderDropdown();
 
     const options = within(openListbox()).getAllByRole("option");
-    // 所有人的書 / 其他家人的書 / 自己的書 / Alice / 我的最愛 / 隱藏的書 (Bob has no books).
-    expect(options).toHaveLength(6);
+    // 所有人的書 / 其他家人的書 / 自己的書 / Alice / 我的最愛 / 借閱過 / 隱藏的書 (Bob has no books).
+    expect(options).toHaveLength(7);
     for (const option of options) {
       expect(option).toHaveAttribute("type", "button");
     }
@@ -127,12 +132,17 @@ describe("MemberDropdown", () => {
   });
 
   it("lists options in the fixed order with correct counts, excluding members with no books", () => {
-    // favoriteCount / hiddenCount come from props, not from member books.
-    renderDropdown({ value: "all", favoriteCount: 5, hiddenCount: 4 });
+    // The favorite / borrowed / hidden counts come from props, not from member books.
+    renderDropdown({
+      value: "all",
+      favoriteCount: 5,
+      borrowedCount: 6,
+      hiddenCount: 4,
+    });
     const listbox = openListbox();
     const options = within(listbox).getAllByRole("option");
 
-    // all(5) / all-except-self(3) / self(2) / Alice(3) / favorite(5) / hidden(4).
+    // all(5) / all-except-self(3) / self(2) / Alice(3) / favorite(5) / borrowed(6) / hidden(4).
     // Bob has 0 books → not listed as a per-member option.
     const expected: Array<{ label: string; count: string }> = [
       { label: "所有人的書", count: "5" }, // 2 + 3 + 0
@@ -140,6 +150,7 @@ describe("MemberDropdown", () => {
       { label: "自己的書", count: "2" },
       { label: "Alice", count: "3" },
       { label: "我的最愛", count: "5" }, // from favoriteCount prop
+      { label: BORROWED_FILTER_LABEL, count: "6" }, // from borrowedCount prop
       { label: "隱藏的書", count: "4" }, // from hiddenCount prop
     ];
 
@@ -176,6 +187,11 @@ describe("MemberDropdown", () => {
       expected: FAVORITE_FILTER_VALUE,
     },
     {
+      name: "borrowed sentinel",
+      label: BORROWED_FILTER_LABEL,
+      expected: BORROWED_FILTER_VALUE,
+    },
+    {
       name: "hidden sentinel",
       label: "隱藏的書",
       expected: HIDDEN_FILTER_VALUE,
@@ -209,6 +225,7 @@ describe("MemberDropdown", () => {
           value="all"
           onChange={vi.fn()}
           favoriteCount={0}
+          borrowedCount={0}
           hiddenCount={0}
           hiddenRefs={new Set<string>()}
         />
@@ -341,6 +358,7 @@ describe("MemberDropdown", () => {
       { value: SELF_ID, expected: "2" },
       { value: ALICE_ID, expected: "3" },
       { value: FAVORITE_FILTER_VALUE, expected: "5" },
+      { value: BORROWED_FILTER_VALUE, expected: "6" },
       { value: HIDDEN_FILTER_VALUE, expected: "4" },
     ])(
       "shows $expected on the trigger for $value, equal to the selected option's menu count",
@@ -391,6 +409,7 @@ describe("MemberDropdown", () => {
       { value: SELF_ID, expected: "篩選成員：自己的書，2 本" },
       { value: ALICE_ID, expected: "篩選成員：Alice，3 本" },
       { value: FAVORITE_FILTER_VALUE, expected: "篩選成員：我的最愛，5 本" },
+      { value: BORROWED_FILTER_VALUE, expected: "篩選成員：借閱過，6 本" },
       { value: HIDDEN_FILTER_VALUE, expected: "篩選成員：隱藏的書，4 本" },
     ])("is exactly $expected for $value", ({ value, expected }) => {
       renderDropdown({ value });
@@ -465,8 +484,9 @@ describe("MemberDropdown", () => {
       { label: "其他家人的書", expected: "2" },
       { label: "自己的書", expected: "1" },
       { label: "Alice", expected: "2" },
-      // Favorite / hidden come from their props, untouched by hiddenRefs.
+      // Favorite / borrowed / hidden come from their props, untouched by hiddenRefs.
       { label: "我的最愛", expected: "5" },
+      { label: BORROWED_FILTER_LABEL, expected: "6" },
       { label: "隱藏的書", expected: "2" },
     ])("leaves hidden books out of the $label count", ({ label, expected }) => {
       renderDropdown({ hiddenRefs: HIDDEN, hiddenCount: 2 });

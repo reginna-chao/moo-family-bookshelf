@@ -5,10 +5,23 @@ import { LazyCover } from "./LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
+import {
+  BORROW_MARK_LABEL,
+  type BorrowMark,
+} from "moo-family-bookshelf-shared/borrow/marks";
+
+const BORROW_RIBBON_CLASS: Record<BorrowMark, string> = {
+  borrowing:
+    "moo-book-card__borrow-ribbon moo-book-card__borrow-ribbon--borrowing",
+  borrowed:
+    "moo-book-card__borrow-ribbon moo-book-card__borrow-ribbon--borrowed",
+};
 
 export interface BookWithMember extends BookEntry {
   memberName: string;
   isUpdated: BoolFlag;
+  /** The viewer's borrow mark on this copy; absent = never borrowed. */
+  borrowMark?: BorrowMark;
 }
 
 export interface BookCardProps {
@@ -126,6 +139,12 @@ export function BookCard({
             </span>
           )}
         </div>
+        {/* Outside the cover wrap, which clips; after it, so it paints on top. */}
+        {book.borrowMark && (
+          <span className={BORROW_RIBBON_CLASS[book.borrowMark]}>
+            {BORROW_MARK_LABEL[book.borrowMark]}
+          </span>
+        )}
         <div className="moo-book-card__info">
           <span className="moo-book-card__title">{book.title}</span>
           {book.author && (
