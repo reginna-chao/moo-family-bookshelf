@@ -21,7 +21,8 @@ translate these — translating them silently breaks the thing they configure:
 - Output the agent prints verbatim: Stop Block headings (`## 📍 目前進度`), AskUserQuestion labels,
   a skill's closing line, status tags (`作廢`, `TL 建議`, `不適用`).
 - Literal strings written into a file: the `## 未釋出` heading and the `### 問題修正` /
-  `### 功能新增` / `### 效能改善` / `### 安全與隱私` / `### 介面調整` / `### 開發者體驗` section
+  `### 功能新增` / `### 效能改善` / `### 安全與隱私` / `### 介面調整` / `### 開發者體驗` /
+  `### 使用前要知道` section
   names (`.claude/rules/user-facing-copy.md` Rule 10 and `/bump-ver` both depend on these).
 - Strings the agent matches against: the banned-vocabulary table in `user-facing-copy.md`, its
   ✅/❌ copy examples, the AI-tell patterns of Rule 9.
