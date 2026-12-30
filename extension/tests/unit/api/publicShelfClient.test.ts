@@ -522,6 +522,46 @@ describe("ApiClient public-shelf envelope handling", () => {
       },
     );
 
+    it("keeps a stored access code and the server's word that it checks codes", async () => {
+      const list = {
+        shelves: [{ ...SHELF, accessCode: "K7MP3XQT" }, SHELF],
+        maxShelves: 5,
+        accessCodeSupported: 1,
+      };
+      reply(list);
+
+      await expect(client.listPublicShelves(USER_ID)).resolves.toStrictEqual(
+        list,
+      );
+    });
+
+    // The Worker opens such a shelf for nobody, so it must not look like one that needs no code.
+    it.each([
+      { name: "null", accessCode: null },
+      { name: "a number", accessCode: 23456789 },
+      { name: "an object", accessCode: { toString: "K7MP3XQT" } },
+      { name: "empty", accessCode: "" },
+      { name: "in lower case", accessCode: "k7mp3xqt" },
+      { name: "hyphenated", accessCode: "K7MP-3XQT" },
+      { name: "too short", accessCode: "K7MP3XQ" },
+      { name: "outside the alphabet", accessCode: "K7MP3XQ0" },
+    ])(
+      "reads an access code that is $name as unreadable, and leaves the other shelf alone",
+      async ({ accessCode }) => {
+        const other = { ...SHELF, shelfId: "s2", accessCode: "2345ABCD" };
+        reply({ shelves: [{ ...SHELF, accessCode }, other], maxShelves: 5 });
+        const { shelves } = await client.listPublicShelves(USER_ID);
+        expect(shelves).toStrictEqual([{ ...SHELF, accessCode: "" }, other]);
+
+        for (const { send } of WRITES) {
+          reply({ shelf: { ...SHELF, accessCode } });
+          await expect(send(client)).resolves.toMatchObject({
+            shelf: { accessCode: "" },
+          });
+        }
+      },
+    );
+
     it("reads an unusable createdAt as 0", async () => {
       await expect(
         listed({ ...SHELF, createdAt: "yesterday" }),

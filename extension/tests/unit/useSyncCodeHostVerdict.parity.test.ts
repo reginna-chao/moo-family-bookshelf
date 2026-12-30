@@ -136,6 +136,14 @@ const TWINS: TwinPair[] = [
       "It reports whether resetting a link or deleting a shelf worked; a drift lets one app hide a failure, so the user believes a link is closed while it still opens. Apply the same edit to both files.",
   },
   {
+    what: "the shelf access-code hook",
+    extension: "extension/src/dialog/useShelfCode.ts",
+    pwa: "pwa/src/hooks/useShelfCode.ts",
+    marker: "export function useShelfCode(",
+    stake:
+      "It decides when the edit screen warns that a shelf lost its access code; a drift lets one app stay silent while the link opens for anyone, or warn about a code the owner turned off. Apply the same edit to both files.",
+  },
+  {
     what: "the is-mounted hook",
     extension: "extension/src/hooks/useIsMounted.ts",
     pwa: "pwa/src/hooks/useIsMounted.ts",

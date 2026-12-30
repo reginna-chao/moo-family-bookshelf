@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { isShelfExpired } from "moo-family-bookshelf-shared/publicShelf/shelfList";
 import type { BookEntry, PublicShelf } from "@/api/client";
-import { PublicShareBookPicker } from "@/components/PublicShareBookPicker";
-import { PublicShareTitleField } from "@/components/PublicShareCreate";
+import { PublicShareAccessCode } from "@/components/PublicShareAccessCode";
+import { PublicShareEditPicker } from "@/components/PublicShareEditPicker";
 import { PublicShareEditSource } from "@/components/PublicShareEditSource";
 import {
   PublicShareExpiryField,
@@ -11,10 +11,12 @@ import {
 import { PublicShareHeader } from "@/components/PublicShareHeader";
 import { PublicShareLinkSection } from "@/components/PublicShareLinkSection";
 import { PublicShareEditNotices } from "@/components/PublicShareNotices";
+import { PublicShareTitleField } from "@/components/PublicShareTitleField";
 import { useIsMounted } from "@/hooks/useIsMounted";
 import { usePublicShelfEditor } from "@/hooks/usePublicShelfEditor";
 import { usePublicShelfLinkActions } from "@/hooks/usePublicShelfLinkActions";
 import type { PublicShelfListControls } from "@/hooks/usePublicShelfList";
+import { useShelfCode } from "@/hooks/useShelfCode";
 import { OUTCOME_UNKNOWN_MESSAGE } from "@/utils/publicShareMessages";
 
 export interface PublicShareEditProps extends Pick<
@@ -27,13 +29,13 @@ export interface PublicShareEditProps extends Pick<
   books: BookEntry[];
   /** False = the server cannot store a book selection, so none is offered or sent. */
   canPick: boolean;
+  /** False = the server does not check access codes, so the switch is not shown. */
+  canProtect: boolean;
   link: string;
   /** `lostEdit` = the shelf turned out to be missing on the way out, and an edit with it. */
   onBack: (lostEdit: boolean) => void;
   onClose: () => void;
 }
-
-type PickerFailure = "none" | "picks" | "leave";
 
 const ALL_SHARED = { selectionMode: "all-shared" } as const;
 
@@ -42,6 +44,7 @@ export function PublicShareEdit({
   inDoubt,
   books,
   canPick,
+  canProtect,
   link,
   update,
   resetToken,
@@ -49,7 +52,7 @@ export function PublicShareEdit({
   onBack,
   onClose,
 }: PublicShareEditProps) {
-  const { shelfId, expiresAt } = shelf;
+  const { shelfId, expiresAt, accessCode } = shelf;
   const editor = usePublicShelfEditor({ shelf, update });
   const linkActions = usePublicShelfLinkActions({
     shelfId,
@@ -57,9 +60,8 @@ export function PublicShareEdit({
     resetToken,
     remove,
   });
+  const code = useShelfCode(accessCode, editor.saveAction);
   const [picking, setPicking] = useState(false);
-  /** Which of the picker's own buttons failed; it shows no other failure. */
-  const [pickerFailure, setPickerFailure] = useState<PickerFailure>("none");
   const leaving = useRef(false);
   const isMounted = useIsMounted();
 
@@ -83,44 +85,17 @@ export function PublicShareEdit({
     return saved;
   };
 
-  const closePicker = () => {
-    setPicking(false);
-    // Refused picks are gone, so their message must not stay on the edit screen.
-    if (pickerFailure === "picks") editor.clearActionError();
-  };
-
-  const savePicks = async (bookIds: string[]) => {
-    setPickerFailure("none");
-    const selection = { selectionMode: "explicit", bookIds } as const;
-    const saved = await editor.saveSelection(selection);
-    if (!isMounted()) return;
-    if (saved) setPicking(false);
-    else setPickerFailure("picks");
-  };
-
-  const goToShelfFromPicker = async () => {
-    const left = await leave(onClose);
-    if (isMounted()) setPickerFailure(left ? "none" : "leave");
-  };
-
   if (picking) {
-    // The picker opens only with no write pending, so all that can block leaving it is a save.
-    const doubt = inDoubt ? OUTCOME_UNKNOWN_MESSAGE : "";
-    const errors = {
-      none: "",
-      picks: editor.actionError || doubt,
-      leave: editor.saveError || doubt,
-    };
     return (
-      <PublicShareBookPicker
+      <PublicShareEditPicker
+        editor={editor}
         books={books}
         initialIds={shelf.bookIds ?? []}
-        saving={busy}
-        errorMsg={errors[pickerFailure]}
-        onConfirm={(bookIds) => void savePicks(bookIds)}
-        onCancel={closePicker}
+        inDoubt={inDoubt}
+        busy={busy}
+        onLeave={() => leave(onClose)}
+        onDone={() => setPicking(false)}
         onClose={onClose}
-        onGoToShelf={() => void goToShelfFromPicker()}
       />
     );
   }
@@ -158,11 +133,8 @@ export function PublicShareEdit({
           books={books}
           canPick={canPick}
           disabled={busy}
-          onPick={() => {
-            setPickerFailure("none");
-            setPicking(true);
-          }}
-          onShareAll={() => void editor.saveSelection(ALL_SHARED)}
+          onPick={() => setPicking(true)}
+          onShareAll={() => void editor.saveAction(ALL_SHARED)}
         />
         {!expired && (
           <PublicShareExpiryField
@@ -171,9 +143,18 @@ export function PublicShareEdit({
             onChange={editor.setExpiresDays}
           />
         )}
+        <PublicShareAccessCode
+          accessCode={accessCode}
+          expired={expired}
+          canProtect={canProtect}
+          lost={code.lost}
+          disabled={busy}
+          onChange={(enabled) => void code.change(enabled)}
+        />
         <PublicShareLinkSection
           title={shelf.title}
           link={link}
+          accessCode={accessCode}
           expired={expired}
           disabled={busy}
           errorMsg={

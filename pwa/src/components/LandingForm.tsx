@@ -84,6 +84,11 @@ export function LandingForm({
         記住同步碼
       </label>
 
+      <p className="text-xs text-gray-500">
+        按下「開始使用」後，會用你輸入的 Email 在這台裝置上算出識別碼，Email
+        不會上傳。加入後，家人看得到你開放的書。
+      </p>
+
       <button
         type="submit"
         disabled={isSubmitting || retryBlocked}

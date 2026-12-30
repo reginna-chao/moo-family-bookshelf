@@ -3,6 +3,7 @@
 
 import {
   ApiError,
+  BoolFlag,
   type CreatePublicShelfBody,
   type PublicShelf,
   type UpdatePublicShelfBody,
@@ -50,6 +51,24 @@ function replaceShelf(
   return shelves.map((s) => (s.shelfId === updated.shelfId ? updated : s));
 }
 
+/** `ApiError.code` of a creation that asked for an access code and got a shelf without one. Client-side
+ *  only, and deliberately not a refusal: the shelf exists, so the outcome counts as unknown. */
+const ACCESS_CODE_NOT_SET_CODE = "ACCESS_CODE_NOT_SET";
+
+/** Send a creation. A server rolled back to a version without access codes ignores the flag; reporting
+ *  success would leave the owner believing the link is protected. */
+async function createShelf(
+  client: PublicShelfWriteClient,
+  userId: string,
+  body: CreatePublicShelfBody,
+): Promise<PublicShelf> {
+  const { shelf } = await client.createPublicShelf(userId, body);
+  if (body.accessCodeEnabled === BoolFlag.TRUE && !shelf.accessCode) {
+    throw new ApiError(ACCESS_CODE_NOT_SET_CODE, "created without a code");
+  }
+  return shelf;
+}
+
 /**
  * Bind the four writes to an account and to the server `client` is on now. A
  * write whose turn comes once the client is on another server is not sent and
@@ -80,7 +99,7 @@ export function publicShelfWrites(
     create: (body) =>
       write(
         null,
-        async () => (await client.createPublicShelf(userId, body)).shelf,
+        () => createShelf(client, userId, body),
         (shelves, created) => [created, ...shelves],
       ),
     update: (shelfId, body) =>

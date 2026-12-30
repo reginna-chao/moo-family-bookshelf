@@ -23,7 +23,6 @@ import type {
   LookupResult,
   MemberSettingsPayload,
   PersonalBooks,
-  PublicShelfData,
   SetVerifyBody,
   UnkickResult,
   UpdatePublicShelfBody,
@@ -429,8 +428,8 @@ export class ApiClient {
   }
 
   /** Bypasses `request()` (no auth, no dedup): the whole read lives in `fetchPublicShelf`. */
-  getPublicShelf(shareToken: string): Promise<PublicShelfData> {
-    return fetchPublicShelf(this.baseUrl, shareToken);
+  getPublicShelf(shareToken: string, accessCode?: string) {
+    return fetchPublicShelf(this.baseUrl, shareToken, accessCode);
   }
 
   // --- Internal ---

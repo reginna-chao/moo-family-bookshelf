@@ -32,6 +32,7 @@ import {
 } from "@/constants";
 import { READMOO_SELECTORS } from "moo-family-bookshelf-shared/config/readmoo";
 import { familyPrefRef } from "moo-family-bookshelf-shared/familyShelf/prefRefs";
+import { consentAndStart } from "./helpers/consent";
 
 /**
  * Issue #454 (privacy): a family teardown must not send a pending family-shelf preference to the
@@ -593,8 +594,9 @@ describe("App family teardown and the API endpoint", () => {
     ]);
 
     seedMePanel();
-    fireEvent.click(await findOnboardingStart());
-    await screen.findByRole("button", { name: "建立家庭公開書櫃" }, WAIT);
+    await findOnboardingStart();
+    consentAndStart();
+    await screen.findByRole("button", { name: "建立家庭書櫃" }, WAIT);
 
     expect(
       callsTo(calls, DEFAULT_API_ENDPOINT).map((call) => [

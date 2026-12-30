@@ -817,6 +817,7 @@ describe("Security headers", () => {
     const res = await request("GET", "/");
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
     expect(res.headers.get("Strict-Transport-Security")).toBe(
       "max-age=31536000; includeSubDomains",
     );
@@ -828,6 +829,7 @@ describe("Security headers", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
     expect(res.headers.get("Strict-Transport-Security")).toBe(
       "max-age=31536000; includeSubDomains",
     );
@@ -839,6 +841,7 @@ describe("Security headers", () => {
     expect(res.status).toBe(404);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
   });
 
   it("should set security headers on API success responses", async () => {
@@ -848,6 +851,7 @@ describe("Security headers", () => {
     expect(res.status).toBe(201);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
     expect(res.headers.get("Strict-Transport-Security")).toBe(
       "max-age=31536000; includeSubDomains",
     );
@@ -885,6 +889,7 @@ describe("OPTIONS preflight short-circuit", () => {
     const allowHeaders = res.headers.get("Access-Control-Allow-Headers") ?? "";
     expect(allowHeaders.toLowerCase()).toContain("content-type");
     expect(allowHeaders.toLowerCase()).toContain("authorization");
+    expect(allowHeaders.toLowerCase()).toContain("x-shelf-code");
 
     expect(res.headers.get("Access-Control-Max-Age")).toBe("86400");
   });

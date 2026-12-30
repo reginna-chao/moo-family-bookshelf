@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Check, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { shelfShareText } from "moo-family-bookshelf-shared/publicShelf/accessCode";
 import {
   PublicShareConfirm,
   PublicShareErrorNotice,
@@ -20,8 +21,11 @@ import { useIsMounted } from "@/hooks/useIsMounted";
 import { useTimedFlag } from "@/hooks/useTimedFlag";
 
 export interface PublicShareLinkSectionProps {
+  /** As saved, not the draft in the title field: it goes into the copied text. */
   title: string;
   link: string;
+  /** As on the shelf: `undefined` = no code, `""` = there is one but it cannot be read. */
+  accessCode: string | undefined;
   expired: boolean;
   /** A write is queued or on the wire. */
   disabled: boolean;
@@ -35,6 +39,7 @@ export interface PublicShareLinkSectionProps {
 export function PublicShareLinkSection({
   title,
   link,
+  accessCode,
   expired,
   disabled,
   errorMsg,
@@ -50,7 +55,9 @@ export function PublicShareLinkSection({
   const handleCopy = async () => {
     setCopyFailed(false);
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(
+        shelfShareText({ title, link, accessCode }),
+      );
       if (isMounted()) markCopied();
     } catch {
       if (isMounted()) setCopyFailed(true);
@@ -62,6 +69,12 @@ export function PublicShareLinkSection({
     setConfirming(null);
     action();
   };
+
+  // Not a truthiness check: a reset replaces an unreadable code (`""`) too.
+  const resetEffect =
+    accessCode === undefined
+      ? "舊連結會馬上失效，要把新連結重新傳給朋友。"
+      : "舊連結會馬上失效，密碼也會換新，要把新的連結和密碼重新傳給朋友。";
 
   return (
     <>
@@ -91,7 +104,13 @@ export function PublicShareLinkSection({
         {expired && <p className={HINT}>重新開放前，這個連結打不開。</p>}
       </div>
       {copyFailed && (
-        <PublicShareErrorNotice message="複製失敗，請手動選取上面的連結" />
+        <PublicShareErrorNotice
+          message={
+            accessCode
+              ? "複製失敗，請先按「顯示密碼」，再手動選取上面的連結和密碼"
+              : "複製失敗，請手動選取上面的連結"
+          }
+        />
       )}
       {errorMsg && <PublicShareErrorNotice message={errorMsg} />}
       <div className="flex flex-wrap gap-2">
@@ -117,7 +136,7 @@ export function PublicShareLinkSection({
       </div>
       {!disabled && confirming === "reset" && (
         <PublicShareConfirm
-          message={`確定重設「${title}」的網址？舊連結會馬上失效，要把新連結重新傳給朋友。`}
+          message={`確定重設「${title}」的網址？${resetEffect}`}
           confirmLabel="確定重設"
           onConfirm={() => runConfirmed(onReset)}
           onCancel={() => setConfirming(null)}

@@ -113,12 +113,17 @@ export function makeExpiredShelf(
   });
 }
 
-/** What the server stores after `body`, the expiry recomputed only when `expiresDays` was sent. */
+/** What the server stores after `body`: the expiry is recomputed only when `expiresDays` was sent, and
+ *  switching the access code on keeps a code the shelf already has. */
 export function applyUpdate(
   shelf: PublicShelf,
   body: UpdatePublicShelfBody,
+  newCode = "K7MP3XQT",
 ): PublicShelf {
-  const next: PublicShelf = { ...shelf, ...body };
+  const { accessCodeEnabled, ...change } = body;
+  const next: PublicShelf = { ...shelf, ...change };
+  if (accessCodeEnabled === BoolFlag.TRUE) next.accessCode ??= newCode;
+  if (accessCodeEnabled === BoolFlag.FALSE) delete next.accessCode;
   if (body.title !== undefined) next.title = body.title.trim();
   if (body.selectionMode === "all-shared") delete next.bookIds;
   if (body.expiresDays !== undefined) {
@@ -133,6 +138,9 @@ export interface ShelfServerOptions {
   books?: BookEntry[];
   /** `null` = a server that predates multiple shelves and sends no limit. */
   maxShelves?: number | null;
+  /** True = the server checks access codes, and says so. An older one ignores `accessCodeEnabled`, while
+   *  a code stored earlier still comes back in every reply. */
+  accessCodes?: boolean;
 }
 
 /** Stateful stand-in for the API: every write is applied and echoed back whole, so a frozen reply
@@ -141,9 +149,12 @@ export function createShelfServer({
   shelves = [],
   books = [makeBook("b1"), makeBook("b2")],
   maxShelves = 5,
+  accessCodes = false,
 }: ShelfServerOptions = {}) {
   let stored = [...shelves];
   let created = 0;
+  let codes = 0;
+  let checksCodes = accessCodes;
   let endpoint = SERVER_A;
 
   const change = (shelfId: string, next: (s: PublicShelf) => PublicShelf) => {
@@ -154,32 +165,45 @@ export function createShelfServer({
     return { shelf: updated };
   };
 
+  /** The codes handed out are `NEWCDE22`, `NEWCDE23`, … */
+  const nextCode = () => `NEWCDE${22 + codes++}`;
+  const store = (shelf: PublicShelf, body: UpdatePublicShelfBody) => {
+    const { accessCodeEnabled, ...rest } = body;
+    if (!checksCodes) return applyUpdate(shelf, rest);
+    return accessCodeEnabled === BoolFlag.TRUE
+      ? applyUpdate(shelf, body, nextCode())
+      : applyUpdate(shelf, body);
+  };
+
   const api = {
+    /** The server is replaced by a version that knows nothing about access codes. */
+    rollBackAccessCodes: () => {
+      checksCodes = false;
+    },
     getEndpoint: () => endpoint,
     setEndpoint: (url: string) => {
       endpoint = url;
     },
-    listPublicShelves: vi.fn(async () =>
-      maxShelves === null
-        ? { shelves: stored }
-        : { shelves: stored, maxShelves },
-    ),
+    listPublicShelves: vi.fn(async () => ({
+      shelves: stored,
+      ...(maxShelves !== null && { maxShelves }),
+      ...(checksCodes && { accessCodeSupported: BoolFlag.TRUE }),
+    })),
     getPersonalBooks: vi.fn(async (): Promise<unknown> => ({
       data: { books },
     })),
     createPublicShelf: vi.fn(
       async (_userId: string, body: CreatePublicShelfBody) => {
         created += 1;
-        const { title, expiresDays, selectionMode, ...picks } = body;
-        const shelf = applyUpdate(
+        const { title, expiresDays, accessCodeEnabled, ...picks } = body;
+        const shelf = store(
           makeShelf({
             shelfId: `created-${created}`,
             shareToken: `tok-created-${created}`,
             createdAt: Date.now(),
-            selectionMode: selectionMode ?? "all-shared",
             ...picks,
           }),
-          { title, expiresDays },
+          { title, expiresDays, accessCodeEnabled },
         );
         stored = [...stored, shelf];
         return { shelf };
@@ -187,10 +211,15 @@ export function createShelfServer({
     ),
     updatePublicShelf: vi.fn(
       async (_userId: string, shelfId: string, body: UpdatePublicShelfBody) =>
-        change(shelfId, (shelf) => applyUpdate(shelf, body)),
+        change(shelfId, (shelf) => store(shelf, body)),
     ),
     resetPublicShelfToken: vi.fn(async (_userId: string, shelfId: string) =>
-      change(shelfId, (shelf) => ({ ...shelf, shareToken: "tok-new" })),
+      change(shelfId, (shelf) => ({
+        ...shelf,
+        shareToken: "tok-new",
+        ...(checksCodes &&
+          shelf.accessCode !== undefined && { accessCode: nextCode() }),
+      })),
     ),
     deletePublicShelf: vi.fn(async (_userId: string, shelfId: string) => {
       stored = stored.filter((s) => s.shelfId !== shelfId);

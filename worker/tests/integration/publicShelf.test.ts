@@ -566,7 +566,11 @@ describe("GET /api/user/:id/public-shelf", () => {
 
     expect(res.status).toBe(200);
     const json = (await res.json()) as Json;
-    expect(json.data).toEqual({ shelves: [], maxShelves: 5 });
+    expect(json.data).toEqual({
+      shelves: [],
+      maxShelves: 5,
+      accessCodeSupported: BoolFlag.TRUE,
+    });
   });
 
   it("returns existing shelf", async () => {

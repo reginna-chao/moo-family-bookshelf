@@ -189,29 +189,30 @@ export async function waitForMainView(page: Page): Promise<void> {
 }
 
 /**
- * Click the "開始使用" button on the Welcome screen.
+ * Tick the consent checkbox, then click the "開始使用" button it enables on the Welcome screen.
  * This triggers auto-setup (navigate to #/me, scrape profile).
  */
 export async function clickStartButton(page: Page): Promise<void> {
   const dialog = page.locator(DIALOG_SELECTOR);
+  await dialog.getByRole("checkbox", { name: /我同意讀取以上資料/ }).check();
   await dialog.locator("button", { hasText: "開始使用" }).click();
 }
 
 /**
- * Click the "建立家庭公開書櫃" button on the Idle screen.
+ * Click the "建立家庭書櫃" button on the Idle screen.
  */
 export async function clickCreateFamily(page: Page): Promise<void> {
   const dialog = page.locator(DIALOG_SELECTOR);
-  await dialog.locator("button", { hasText: "建立家庭公開書櫃" }).click();
+  await dialog.locator("button", { hasText: "建立家庭書櫃" }).click();
 }
 
 /**
- * Enter a sync code and click "加入家庭公開書櫃".
+ * Enter a sync code and click "加入家庭書櫃".
  */
 export async function joinFamily(page: Page, syncCode: string): Promise<void> {
   const dialog = page.locator(DIALOG_SELECTOR);
   await syncCodeInput(dialog).fill(syncCode);
-  await dialog.locator("button", { hasText: "加入家庭公開書櫃" }).click();
+  await dialog.locator("button", { hasText: "加入家庭書櫃" }).click();
 }
 
 /**

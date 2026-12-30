@@ -40,14 +40,14 @@ export function IdleView({
     <div className="moo-onboarding-view">
       <h2 className="moo-onboarding-view__heading">歡迎使用家庭書櫃</h2>
       <p className="moo-onboarding-view__body">
-        建立或加入家庭公開書櫃，與家人分享你的藏書。
+        建立或加入家庭書櫃，與家人分享你的藏書。
       </p>
       <button
         onClick={onCreate}
         disabled={isProcessing}
         className={createClass}
       >
-        {state === "creating" ? "建立中..." : "建立家庭公開書櫃"}
+        {state === "creating" ? "建立中..." : "建立家庭書櫃"}
       </button>
       <div className="moo-onboarding-view__divider">或</div>
       <div className="moo-onboarding-view__input-wrap">
@@ -67,7 +67,7 @@ export function IdleView({
         disabled={joinDisabled}
         className={joinClass}
       >
-        {state === "joining" ? "加入中..." : "加入家庭公開書櫃"}
+        {state === "joining" ? "加入中..." : "加入家庭書櫃"}
       </button>
       <p className="moo-onboarding-view__note moo-onboarding-view__note--lh">
         將同步碼分享給家人即可加入書櫃。

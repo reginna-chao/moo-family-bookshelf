@@ -298,6 +298,7 @@ describe("isDefiniteRefusal", () => {
     "INVALID_TITLE",
     "INVALID_EXPIRES_DAYS",
     "INVALID_BOOK_SELECTION",
+    "INVALID_ACCESS_CODE_ENABLED",
     "UNAUTHORIZED",
     "ACCOUNT_DELETED",
     "FORBIDDEN",

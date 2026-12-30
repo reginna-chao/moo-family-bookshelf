@@ -8,6 +8,7 @@ import {
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { App } from "@/dialog/App";
 import { API_ENDPOINT_KEY, DEFAULT_API_ENDPOINT } from "@/constants";
+import { consentAndStart } from "./helpers/consent";
 
 /**
  * Lifetime of an ADOPTED-BUT-UNPERSISTED API endpoint across a dialog close.
@@ -113,13 +114,11 @@ function flushMicrotasks(): Promise<void> {
   });
 }
 
-/** Press the welcome button and drain scrapeProfile's 1500ms hash-navigation settle plus the lookup.
- *  The label flips to 繼續使用 on later opens (stored displayName), so match both. */
+/** Agree, press the welcome button and drain scrapeProfile's 1500ms hash-navigation settle plus the
+ *  lookup. The label flips to 繼續使用 on later opens (stored displayName), so match both. */
 async function startOnboarding(): Promise<void> {
-  const welcome = await screen.findByRole("button", {
-    name: /開始使用|繼續使用/,
-  });
-  fireEvent.click(welcome);
+  await screen.findByRole("button", { name: /開始使用|繼續使用/ });
+  consentAndStart();
   for (let i = 0; i < 5; i++) {
     await act(async () => {
       vi.advanceTimersByTime(500);
@@ -160,7 +159,7 @@ describe("App dialog close discards the in-memory API endpoint", () => {
       target: { value: SYNC_CODE },
     });
     await act(async () => {
-      fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+      fireEvent.click(screen.getByText("加入家庭書櫃"));
       await flushMicrotasks();
     });
 

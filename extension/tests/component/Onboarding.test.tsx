@@ -35,6 +35,7 @@ import { encodeSyncCode } from "moo-family-bookshelf-shared/crypto/syncCode";
 import { verificationLockedMessage } from "@/dialog/verificationMessages";
 import { encodePersonalBooksCache } from "@/dialog/personalBooksCache";
 import { NO_HOST_CODE, SPOOFED_CODE } from "../helpers/syncCodeHostFixtures";
+import { consentAndStart, consentCheckbox } from "./helpers/consent";
 
 import { webcrypto } from "node:crypto";
 
@@ -222,12 +223,14 @@ describe("Onboarding", () => {
     vi.useRealTimers();
   });
 
-  /** Click the start button and advance timers enough to complete the navigateAndRun flow
-   *  (1500ms timeout + microtask flushing). */
+  /** Agree, click the start button and wait the start flow out. */
   async function clickStartAndWait() {
-    // Fire click — this starts the async handleStart flow
-    fireEvent.click(screen.getByText("開始使用"));
+    consentAndStart();
+    await drainStartFlow();
+  }
 
+  /** Advance timers enough to complete the navigateAndRun flow (1500ms timeout + microtasks). */
+  async function drainStartFlow() {
     // handleStart → scrapeProfile → navigateAndRun sets location.hash then calls wait(1500);
     // let the microtask chain progress while advancing timers.
     for (let i = 0; i < 5; i++) {
@@ -248,6 +251,35 @@ describe("Onboarding", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads and sends nothing when the start button is pressed without consent", async () => {
+    const apiClient = createMockApiClient();
+    renderOnboarding({ apiClient });
+
+    fireEvent.click(screen.getByText("開始使用"));
+    await drainStartFlow();
+
+    expect(scrapeUserEmail).not.toHaveBeenCalled();
+    expect(apiClient.lookupUser).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("loading-overlay")).not.toBeInTheDocument();
+
+    // The same press goes through once the user agreed.
+    await clickStartAndWait();
+    expect(scrapeUserEmail).toHaveBeenCalled();
+    expect(apiClient.lookupUser).toHaveBeenCalled();
+  });
+
+  it("asks for consent again after coming back to the welcome screen", async () => {
+    vi.mocked(scrapeUserEmail).mockReturnValue(null);
+    renderOnboarding();
+    await clickStartAndWait();
+    expect(screen.getByText("發生錯誤")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("重試"));
+
+    expect(consentCheckbox()).not.toBeChecked();
+    expect(screen.getByText("開始使用")).toBeDisabled();
+  });
+
   it("does not show the old '前往個人帳戶頁面' link", () => {
     renderOnboarding();
 
@@ -259,7 +291,7 @@ describe("Onboarding", () => {
 
     // Click start — overlay should appear before timer advances
     await act(async () => {
-      fireEvent.click(screen.getByText("開始使用"));
+      consentAndStart();
       // Let the setPhase("scraping-profile") microtask run
       await flushMicrotasks();
     });
@@ -282,8 +314,8 @@ describe("Onboarding", () => {
     await clickStartAndWait();
 
     await waitFor(() => {
-      expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
-      expect(screen.getByText("加入家庭公開書櫃")).toBeInTheDocument();
+      expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
+      expect(screen.getByText("加入家庭書櫃")).toBeInTheDocument();
     });
   });
 
@@ -306,7 +338,7 @@ describe("Onboarding", () => {
     await clickStartAndWait();
 
     await waitFor(() => {
-      const joinBtn = screen.getByText("加入家庭公開書櫃");
+      const joinBtn = screen.getByText("加入家庭書櫃");
       expect(joinBtn).toBeDisabled();
     });
   });
@@ -323,11 +355,11 @@ describe("Onboarding", () => {
     await clickStartAndWait();
 
     await waitFor(() => {
-      expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+      expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+      fireEvent.click(screen.getByText("建立家庭書櫃"));
     });
 
     await waitFor(() => {
@@ -367,12 +399,12 @@ describe("Onboarding", () => {
     await clickStartAndWait();
 
     await waitFor(() => {
-      expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+      expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
     });
 
     // Create fails with error
     await act(async () => {
-      fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+      fireEvent.click(screen.getByText("建立家庭書櫃"));
     });
 
     await waitFor(() => {
@@ -386,7 +418,7 @@ describe("Onboarding", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+      expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
     });
   });
 
@@ -409,17 +441,17 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       // Wait for the async create flow to complete
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       // Should have called createFamily
@@ -445,11 +477,11 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
       });
 
       await waitFor(() => {
@@ -470,11 +502,11 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
       });
 
       await waitFor(() => {
@@ -493,11 +525,11 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
       });
 
       await waitFor(() => {
@@ -537,7 +569,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         // Drain handleJoin → performJoin → autoSetup.syncBooks (keyFingerprint included) in one pass; a
         // fixed iteration count grows fragile as awaits are added to production code.
         await vi.runAllTimersAsync();
@@ -568,7 +600,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
       });
 
       await waitFor(() => {
@@ -599,7 +631,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
       });
 
       await waitFor(() => {
@@ -633,17 +665,17 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       // Create family
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       // Click continue — syncBooks will fail but onFamilyJoined should still be called
@@ -695,7 +727,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         for (let i = 0; i < 10; i++) {
           vi.advanceTimersByTime(500);
           await flushMicrotasks();
@@ -744,7 +776,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         for (let i = 0; i < 10; i++) {
           vi.advanceTimersByTime(500);
           await flushMicrotasks();
@@ -804,7 +836,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         await vi.runAllTimersAsync();
       });
 
@@ -883,16 +915,16 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       // Migration calls updatePersonalBooks with the mocked deriveUserId value as userId — which also
@@ -940,7 +972,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         for (let i = 0; i < 10; i++) {
           vi.advanceTimersByTime(500);
           await flushMicrotasks();
@@ -986,16 +1018,16 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       // updatePersonalBooks should NOT have been called for migration
@@ -1022,16 +1054,16 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       expect(mockApi.updatePersonalBooks).not.toHaveBeenCalled();
@@ -1063,17 +1095,17 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 
       // The create flow should still succeed despite migration failure
       await waitFor(() => {
-        expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+        expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
       });
 
       // The upload was attempted and failed, so the cache stays for the next sync to retry.
@@ -1402,7 +1434,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         await flushMicrotasks();
       });
     }
@@ -1501,7 +1533,7 @@ describe("Onboarding", () => {
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+        fireEvent.click(screen.getByText("加入家庭書櫃"));
         await flushMicrotasks();
       });
 
@@ -1932,11 +1964,11 @@ describe("Onboarding", () => {
         expect(noteTexts()).toEqual([TYPED_SAME_ADDRESS_NOTE]);
 
         await act(async () => {
-          fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+          fireEvent.click(screen.getByText("建立家庭書櫃"));
           await flushMicrotasks();
         });
         await waitFor(() => {
-          expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+          expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
         });
 
         // The typed code is still in flow state but its screen is gone — and this screen hands out a sync
@@ -2055,11 +2087,11 @@ describe("Onboarding", () => {
       await clickStartAndWait();
 
       await waitFor(() => {
-        expect(screen.getByText("建立家庭公開書櫃")).toBeInTheDocument();
+        expect(screen.getByText("建立家庭書櫃")).toBeInTheDocument();
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+        fireEvent.click(screen.getByText("建立家庭書櫃"));
         await flushMicrotasks();
       });
 

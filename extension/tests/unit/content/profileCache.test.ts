@@ -14,7 +14,9 @@ import {
  * the profile's display name — but that key describes the STORED user
  * (DISPLAY_NAME_KEY is uploaded with that user's books), so a different Readmoo
  * account visiting in the same browser profile must write nothing. The email is
- * scraped only for that account check and is never stored (#359).
+ * scraped only for that account check and is never stored (#359). With no account
+ * stored the user has not agreed to anything on the welcome screen yet, so the
+ * profile panel is not even read.
  *
  * Real hashing and the setup.ts storage mock; the scraper (host-page DOM) is
  * mocked. The comparison awaits a real crypto digest, so "nothing was written"
@@ -154,27 +156,24 @@ describe("tryScrapeAndCacheProfile", () => {
     await expectEmailNotStored();
   });
 
-  it("writes only the display name when no account is stored yet", async () => {
+  it("reads and writes nothing when no account is stored yet", async () => {
     await runCachePass(false);
 
-    expect(chrome.storage.local.set).toHaveBeenCalledOnce();
-    expect(chrome.storage.local.set).toHaveBeenCalledWith({
-      [DISPLAY_NAME_KEY]: "Page Account",
-    });
-    await expectEmailNotStored();
+    expect(scrapeUserEmail).not.toHaveBeenCalled();
+    expect(scrapeDisplayName).not.toHaveBeenCalled();
+    expect(chrome.storage.local.set).not.toHaveBeenCalled();
   });
 
   it("writes nothing when the profile panel shows no email", async () => {
+    await chrome.storage.local.set({
+      [USER_ID_KEY]: await deriveUserId(PAGE_EMAIL),
+    });
+    vi.mocked(chrome.storage.local.set).mockClear();
     vi.mocked(scrapeUserEmail).mockReturnValue(null);
 
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    tryScrapeAndCacheProfile();
-    vi.advanceTimersByTime(PROFILE_DELAY_MS);
-    vi.useRealTimers();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await runCachePass(false);
 
     expect(scrapeUserEmail).toHaveBeenCalledOnce();
-    expect(chrome.storage.local.get).not.toHaveBeenCalled();
     expect(chrome.storage.local.set).not.toHaveBeenCalled();
   });
 

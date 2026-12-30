@@ -1,6 +1,7 @@
 /** Structure layer for the owner-side public-shelf replies (`/api/user/:id/public-shelf*`); the text layer
  *  (`./entityText.ts`) runs after it. Why: docs/architecture.md → 伺服器回傳資料的檢查. */
 
+import { normalizeAccessCode } from "../publicShelf/accessCode";
 import { safeText } from "./safeText";
 import { ApiError } from "./types";
 import type { PublicShelf, PublicShelfList } from "./types";
@@ -35,6 +36,13 @@ function pickedIds(mode: unknown, bookIds: unknown): string[] | undefined {
   return mode === "explicit" ? [] : undefined;
 }
 
+/** A stored code by the Worker's own standard: usable only when it is already tidy, as the Worker refuses
+ *  every visitor otherwise. `""` = there is one but it cannot be read; dropping it would show it as open. */
+function readableCode(stored: unknown): string {
+  if (typeof stored !== "string") return "";
+  return normalizeAccessCode(stored) === stored ? stored : "";
+}
+
 function checkPublicShelf(claimed: unknown): PublicShelf {
   if (
     !isRecord(claimed) ||
@@ -42,7 +50,7 @@ function checkPublicShelf(claimed: unknown): PublicShelf {
   ) {
     throw invalidReply();
   }
-  const { bookIds, ...shelf } = claimed;
+  const { bookIds, accessCode, ...shelf } = claimed;
   const mode = shelf.selectionMode;
   const picks = pickedIds(mode, bookIds);
   return {
@@ -51,6 +59,7 @@ function checkPublicShelf(claimed: unknown): PublicShelf {
     // An absent mode stays absent; an unknown one stays unknown, which shows no book.
     ...(mode !== undefined && { selectionMode: safeText(mode) }),
     ...(picks !== undefined && { bookIds: picks }),
+    ...(accessCode !== undefined && { accessCode: readableCode(accessCode) }),
   } as PublicShelf;
 }
 

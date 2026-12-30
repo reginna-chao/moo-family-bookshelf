@@ -12,7 +12,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 const MAX_LINES = 200;
 const MAX_LINES_LEGACY_CEILINGS = {
   "src/App.tsx": 298,
-  "src/api/client.ts": 446,
+  "src/api/client.ts": 445,
   "src/components/MemberList.tsx": 270,
   "src/components/PatternLock.tsx": 276,
   "src/hooks/useFamilyData.tsx": 396,

@@ -62,6 +62,7 @@ describe("publicShelfErrorMessage", () => {
     ["INVALID_TITLE", "書單名稱需為 1 至 60 個字"],
     ["INVALID_EXPIRES_DAYS", "過期時間選項無效，請重新選擇"],
     ["INVALID_BOOK_SELECTION", "這些書無法放進書單，請重新挑選"],
+    ["INVALID_ACCESS_CODE_ENABLED", "密碼設定無效，請重新開啟視窗再試"],
     ["MAX_SHELVES_REACHED", "最多只能有 5 份書單"],
     ["SHELF_NOT_FOUND", "找不到這個公開書櫃，請重新開啟視窗"],
     [

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, Pencil, RefreshCw } from "lucide-react";
+import { shelfShareText } from "moo-family-bookshelf-shared/publicShelf/accessCode";
 import {
   hiddenPickCount,
   isShelfExpired,
@@ -73,7 +74,8 @@ export function PublicShareCard({
   const [copyError, setCopyError] = useState("");
   const isMounted = useIsMounted();
 
-  const { title } = shelf;
+  const { title, accessCode } = shelf;
+  const copyLabel = accessCode ? "連結和密碼" : "連結";
   // One slot is enough: only an expired card reopens, and only a live one copies.
   const errorMsg = refusal || copyError;
   const expired = isShelfExpired(shelf, Date.now());
@@ -82,11 +84,13 @@ export function PublicShareCard({
   const handleCopy = async () => {
     setCopyError("");
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(
+        shelfShareText({ title, link, accessCode }),
+      );
       if (isMounted()) markCopied();
     } catch {
       if (isMounted()) {
-        setCopyError("複製失敗，請按「編輯」，手動選取裡面的連結");
+        setCopyError(`複製失敗，請按「編輯」，手動選取裡面的${copyLabel}`);
       }
     }
   };
@@ -104,6 +108,9 @@ export function PublicShareCard({
           <span className={`${CHIP} bg-blue-100 text-blue-700`}>
             所有已開放的書
           </span>
+        )}
+        {accessCode !== undefined && (
+          <span className={`${CHIP} bg-gray-200 text-gray-700`}>需要密碼</span>
         )}
         {expired && (
           <span className={`${CHIP} bg-red-100 text-red-800`}>已過期</span>
@@ -146,7 +153,7 @@ export function PublicShareCard({
           {!expired && (
             <button
               type="button"
-              aria-label={copied ? undefined : `複製「${title}」的連結`}
+              aria-label={copied ? undefined : `複製「${title}」的${copyLabel}`}
               onClick={() => void handleCopy()}
               disabled={locked}
               className={`${BUTTON_XS} ${copied ? SUCCESS : OUTLINE}`}
@@ -156,7 +163,7 @@ export function PublicShareCard({
               ) : (
                 <Copy size={14} aria-hidden="true" className={ICON} />
               )}
-              {copied ? "已複製" : "複製連結"}
+              {copied ? "已複製" : `複製${copyLabel}`}
             </button>
           )}
           <button

@@ -497,6 +497,46 @@ describe("ApiClient public-shelf envelope handling", () => {
       },
     );
 
+    it("keeps a stored access code and the server's word that it checks codes", async () => {
+      const list = {
+        shelves: [{ ...SHELF, accessCode: "K7MP3XQT" }, SHELF],
+        maxShelves: 5,
+        accessCodeSupported: 1,
+      };
+      reply(list);
+
+      await expect(client.listPublicShelves(USER_ID)).resolves.toStrictEqual(
+        list,
+      );
+    });
+
+    // The Worker opens such a shelf for nobody, so it must not look like one that needs no code.
+    it.each([
+      { name: "null", accessCode: null },
+      { name: "a number", accessCode: 23456789 },
+      { name: "an object", accessCode: { toString: "K7MP3XQT" } },
+      { name: "empty", accessCode: "" },
+      { name: "in lower case", accessCode: "k7mp3xqt" },
+      { name: "hyphenated", accessCode: "K7MP-3XQT" },
+      { name: "too short", accessCode: "K7MP3XQ" },
+      { name: "outside the alphabet", accessCode: "K7MP3XQ0" },
+    ])(
+      "reads an access code that is $name as unreadable, and leaves the other shelf alone",
+      async ({ accessCode }) => {
+        const other = { ...SHELF, shelfId: "s2", accessCode: "2345ABCD" };
+        reply({ shelves: [{ ...SHELF, accessCode }, other], maxShelves: 5 });
+        const { shelves } = await client.listPublicShelves(USER_ID);
+        expect(shelves).toStrictEqual([{ ...SHELF, accessCode: "" }, other]);
+
+        for (const { send } of WRITES) {
+          reply({ shelf: { ...SHELF, accessCode } });
+          await expect(send(client)).resolves.toMatchObject({
+            shelf: { accessCode: "" },
+          });
+        }
+      },
+    );
+
     it("reads an unusable createdAt as 0", async () => {
       await expect(
         listed({ ...SHELF, createdAt: "yesterday" }),
@@ -683,6 +723,57 @@ describe("ApiClient public-shelf envelope handling", () => {
         "MAX_SHELVES_REACHED: 已達公開書櫃數量上限",
       );
       expect((err as ApiError).retryAfter).toBe(45);
+    });
+  });
+
+  describe("getPublicShelf — access code", () => {
+    const SNAPSHOT: PublicShelfData = {
+      title: SHELF.title,
+      books: [],
+      createdAt: SHELF.createdAt,
+      expiresAt: null,
+    };
+
+    /** The one request sent: its URL and its access-code header. */
+    async function sentWith(accessCode?: string) {
+      mockFetch.mockResolvedValue(jsonResponse({ data: SNAPSHOT }));
+      await client.getPublicShelf("tok-abc", accessCode);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+      return { url, code: new Headers(init.headers).get("X-Shelf-Code") };
+    }
+
+    it("sends the code in its header and never in the URL", async () => {
+      await expect(sentWith("K7MP3XQT")).resolves.toEqual({
+        url: `${ENDPOINT}/api/public/tok-abc`,
+        code: "K7MP3XQT",
+      });
+    });
+
+    it.each([
+      { name: "no code", accessCode: undefined },
+      { name: "an empty one", accessCode: "" },
+    ])("sends no such header with $name", async ({ accessCode }) => {
+      await expect(sentWith(accessCode)).resolves.toEqual({
+        url: `${ENDPOINT}/api/public/tok-abc`,
+        code: null,
+      });
+    });
+
+    it.each([
+      { code: "ACCESS_CODE_REQUIRED", status: 403 },
+      { code: "ACCESS_CODE_INVALID", status: 403 },
+      { code: "RATE_LIMITED", status: 429 },
+    ])("rejects with the code $code and its status", async (refusal) => {
+      const { code, status } = refusal;
+      mockFetch.mockResolvedValue(
+        jsonResponse({ error: { code, message: "refused" } }, status),
+      );
+
+      const err = await captureRejection(client.getPublicShelf("tok-abc"));
+
+      expect(err).toBeInstanceOf(Error);
+      expect(err).toMatchObject({ code, status });
     });
   });
 

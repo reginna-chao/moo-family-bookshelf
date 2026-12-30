@@ -1,7 +1,9 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import type { Context, TypedResponse } from "hono";
+import { ACCESS_CODE_HEADER } from "moo-family-bookshelf-shared/publicShelf/accessCode";
 import type { Env } from "../utils/env";
 import {
+  BoolFlag,
   MAX_PUBLIC_SHELVES,
   type PublicShelf,
   type PublicShelfSelection,
@@ -24,6 +26,7 @@ import {
   sanitizeCoverUrl,
   sanitizeReadmooUrl,
   isJsonObject,
+  parseRequiredBoolFlag,
 } from "../utils/validation";
 import { getAuthenticatedUserId } from "../middleware/auth";
 import { enforcePerUserRateLimit } from "../middleware/rateLimit";
@@ -40,6 +43,11 @@ import {
   resolvePublicShelves,
   keepCurrentlySharedBooks,
 } from "../services/publicShelf";
+import {
+  applyAccessCode,
+  checkAccessCode,
+  renewAccessCode,
+} from "../services/publicShelfAccess";
 import {
   applyShelfSelection,
   parseShelfSelection,
@@ -81,6 +89,25 @@ function publicShelfNotFound(
     "PUBLIC_SHELF_NOT_FOUND",
     "Public shelf not found or expired",
   );
+}
+
+/** The 403 for a shelf whose code was not sent or does not match, or `null` to go on. It names no title,
+ *  book or id. */
+function accessCodeRefusal(
+  c: Context<{ Bindings: Env }>,
+  shelf: PublicShelf,
+): (Response & TypedResponse<ErrorBody, 403, "json">) | null {
+  const verdict = checkAccessCode(shelf, c.req.header(ACCESS_CODE_HEADER));
+  if (verdict === "ok") return null;
+  if (verdict === "required") {
+    return jsonError(
+      c,
+      403,
+      "ACCESS_CODE_REQUIRED",
+      "This public shelf requires an access code",
+    );
+  }
+  return jsonError(c, 403, "ACCESS_CODE_INVALID", "Incorrect access code");
 }
 
 /** The single call site of `putPublicShelves`: `publicshelves:{userId}` has one writer domain, the four
@@ -170,7 +197,7 @@ function findLiveShelf(
   return shelf;
 }
 
-/** The field errors POST and PUT share, checked in this order: title, expiresDays, book selection. */
+/** The field errors POST and PUT share, checked in this order: title, expiresDays, book selection, access code. */
 const INVALID_TITLE = {
   code: "INVALID_TITLE",
   message: "Title must be 1–60 characters",
@@ -184,6 +211,15 @@ const INVALID_BOOK_SELECTION = {
   message:
     "selectionMode must be all-shared (without bookIds) or explicit with a valid bookIds list",
 };
+const INVALID_ACCESS_CODE_ENABLED = {
+  code: "INVALID_ACCESS_CODE_ENABLED",
+  message: "accessCodeEnabled must be 0 or 1",
+};
+
+/** `undefined` = not sent (the only absent value); `null` = invalid, `null` itself included. */
+function parseAccessCodeEnabled(value: unknown): BoolFlag | null | undefined {
+  return value === undefined ? undefined : parseRequiredBoolFlag(value);
+}
 
 function expiresAtFrom(expiresDays: number | null, now: number): number | null {
   return expiresDays ? now + expiresDays * 86_400_000 : null;
@@ -194,16 +230,23 @@ interface ShelfEdit {
   title?: string;
   expiresDays?: number | null;
   selection: PublicShelfSelection | null;
+  accessCodeEnabled?: BoolFlag;
 }
 
 type ShelfEditResult =
   { ok: true; edit: ShelfEdit } | { ok: false; code: string; message: string };
 
 function parseShelfEdit(body: Record<string, unknown>): ShelfEditResult {
-  const { title, expiresDays, selectionMode, bookIds } = body;
-  if (
-    [title, expiresDays, selectionMode, bookIds].every((v) => v === undefined)
-  ) {
+  const { title, expiresDays, selectionMode, bookIds, accessCodeEnabled } =
+    body;
+  const fields = [
+    title,
+    expiresDays,
+    selectionMode,
+    bookIds,
+    accessCodeEnabled,
+  ];
+  if (fields.every((v) => v === undefined)) {
     return {
       ok: false,
       code: "INVALID_PAYLOAD",
@@ -226,6 +269,9 @@ function parseShelfEdit(body: Record<string, unknown>): ShelfEditResult {
   const parsed = parseShelfSelection(body);
   if (!parsed.ok) return { ok: false, ...INVALID_BOOK_SELECTION };
   edit.selection = parsed.selection;
+  const enabled = parseAccessCodeEnabled(accessCodeEnabled);
+  if (enabled === null) return { ok: false, ...INVALID_ACCESS_CODE_ENABLED };
+  edit.accessCodeEnabled = enabled;
   return { ok: true, edit };
 }
 
@@ -238,7 +284,8 @@ function applyShelfEdit(shelf: PublicShelf, edit: ShelfEdit): PublicShelf {
     next.expiresDays = edit.expiresDays;
     next.expiresAt = expiresAtFrom(edit.expiresDays, Date.now());
   }
-  return next;
+  if (edit.accessCodeEnabled === undefined) return next;
+  return applyAccessCode(next, edit.accessCodeEnabled);
 }
 
 /** Store an edited shelf. `false` = nothing written: the shelf is live but its snapshot is gone, so the
@@ -369,6 +416,7 @@ const getPublicSnapshotRoute = createRoute({
   responses: {
     200: jsonRes("Public shelf snapshot"),
     400: jsonRes("Invalid token"),
+    403: jsonRes("Access code required or incorrect"),
     404: jsonRes("Shelf not found or expired"),
   },
 });
@@ -389,8 +437,15 @@ publicShelfRoutes.openapi(getPublicShelvesRoute, async (c) => {
 
   // Pointer key first; the books record is read only for an un-migrated owner.
   const shelves = await readPublicShelves(c.env.KV, userId);
-  // `maxShelves` also tells a client that this server knows book selection.
-  return c.json({ data: { shelves, maxShelves: MAX_PUBLIC_SHELVES } });
+  // `maxShelves` also tells a client that this server knows book selection, `accessCodeSupported` that it
+  // checks access codes.
+  return c.json({
+    data: {
+      shelves,
+      maxShelves: MAX_PUBLIC_SHELVES,
+      accessCodeSupported: BoolFlag.TRUE,
+    },
+  });
 });
 
 // POST /api/user/:id/public-shelf
@@ -441,6 +496,15 @@ publicShelfRoutes.openapi(createPublicShelfRoute, async (c) => {
       INVALID_BOOK_SELECTION.message,
     );
   }
+  const accessCodeEnabled = parseAccessCodeEnabled(body.accessCodeEnabled);
+  if (accessCodeEnabled === null) {
+    return jsonError(
+      c,
+      400,
+      INVALID_ACCESS_CODE_ENABLED.code,
+      INVALID_ACCESS_CODE_ENABLED.message,
+    );
+  }
 
   // Pointer key + books record in parallel: the shelf list comes from the
   // resolver, the record is still what makes a snapshot possible at all.
@@ -468,7 +532,7 @@ publicShelfRoutes.openapi(createPublicShelfRoute, async (c) => {
   }
 
   const now = Date.now();
-  const shelf: PublicShelf = {
+  const openShelf: PublicShelf = {
     shelfId: crypto.randomUUID(),
     shareToken: generateShareToken(),
     title,
@@ -477,6 +541,7 @@ publicShelfRoutes.openapi(createPublicShelfRoute, async (c) => {
     expiresAt: expiresAtFrom(expiresDays, now),
     ...(parsedSelection.selection ?? { selectionMode: "all-shared" }),
   };
+  const shelf = applyAccessCode(openShelf, accessCodeEnabled ?? BoolFlag.FALSE);
 
   // Snapshot FIRST: once the list is visible its snapshot can be found (#468). A failed list put removes the
   // snapshot here, since a retry mints a new token. See docs/architecture.md → 公開書櫃的寫入與撤銷.
@@ -566,7 +631,8 @@ publicShelfRoutes.openapi(resetTokenRoute, async (c) => {
   const { record, shelves, idx } = found;
   const oldToken = shelves[idx].shareToken;
   const newToken = generateShareToken();
-  const shelf = { ...shelves[idx], shareToken: newToken };
+  // A shelf with a code gets a new one together with the new link, in the same list write.
+  const shelf = renewAccessCode({ ...shelves[idx], shareToken: newToken });
 
   // New snapshot → shelf list → old-snapshot delete (a failed delete leaves an orphan the guard
   // refuses). See docs/architecture.md → 公開書櫃的寫入與撤銷.
@@ -631,8 +697,8 @@ publicQueryRoutes.openapi(getPublicSnapshotRoute, async (c) => {
   const snapshot = await getPublicSnapshot(c.env.KV, shareToken);
   if (!snapshot) return publicShelfNotFound(c);
 
-  // Guards in order: snapshot miss / KV TTL → expiresAt backstop → list check → record read; each answers
-  // like a miss. Rationale: .claude/rules/backend.md → KV Key Patterns; cost: docs/architecture.md → 公開書櫃的寫入與撤銷.
+  // Guards: snapshot miss → expiresAt backstop → list check → deletion mark → access code → record read; all
+  // but the code answer like a miss. Rationale: .claude/rules/backend.md → KV Key Patterns.
   if (snapshot.expiresAt !== null && snapshot.expiresAt <= Date.now()) {
     return publicShelfNotFound(c);
   }
@@ -650,6 +716,10 @@ publicQueryRoutes.openapi(getPublicSnapshotRoute, async (c) => {
   if ((await getAccountDeletingMark(c.env.KV, snapshot.userId)) !== null) {
     return publicShelfNotFound(c);
   }
+
+  // Against the LISTED shelf, so switching a code on or off needs no snapshot write.
+  const refused = accessCodeRefusal(c, shelf);
+  if (refused) return refused;
 
   // Sequential, after the list check: a migrated owner's dead token never pays to parse a large record,
   // and an un-migrated owner's record (null only when the list check already failed) is read exactly once.

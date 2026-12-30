@@ -203,6 +203,25 @@ describe("LandingPage", () => {
       ).toBeInTheDocument();
     });
 
+    // A notice only: the Extension asks for consent, because it is the one that reads the account.
+    it("says above the button what the email is used for, without asking to agree", () => {
+      render(<LandingPage onAuth={mockOnAuth} />);
+
+      const notice = screen.getByText(
+        "按下「開始使用」後，會用你輸入的 Email 在這台裝置上算出識別碼，Email 不會上傳。加入後，家人看得到你開放的書。",
+      );
+      const submit = screen.getByRole("button", { name: "開始使用" });
+      expect(
+        notice.compareDocumentPosition(submit) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(submit).toBeEnabled();
+      expect(
+        screen.queryByRole("checkbox", { name: /同意/ }),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    });
+
     it("should show placeholders", () => {
       render(<LandingPage onAuth={mockOnAuth} />);
 

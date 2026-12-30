@@ -24,6 +24,7 @@ import { deriveUserId } from "moo-family-bookshelf-shared/crypto/hash";
 import { encodeSyncCode } from "moo-family-bookshelf-shared/crypto/syncCode";
 import { readMePageProfile } from "@/content/hashNavigation";
 import { clearReadmooEmailCookie } from "../helpers/readmooEmailCookie";
+import { consentAndStart } from "./helpers/consent";
 
 /**
  * Issue #476: a family teardown landing during onboarding's first sync must leave the user on a
@@ -178,12 +179,11 @@ function queryWelcomeStart(): HTMLElement | null {
   return screen.queryByRole("button", { name: /開始使用|繼續使用/ });
 }
 
-/** Boot with no family and press start; the lookup the click triggers decides what comes next. */
+/** Boot with no family, agree and press start; the lookup the click triggers decides what comes next. */
 async function pressStart(): Promise<void> {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /開始使用|繼續使用/ }, WAIT),
-  );
+  await screen.findByRole("button", { name: /開始使用|繼續使用/ }, WAIT);
+  consentAndStart();
 }
 
 async function joinWithSyncCode(): Promise<void> {
@@ -198,7 +198,7 @@ async function joinWithSyncCode(): Promise<void> {
       value: encodeSyncCode({ familyId: FAMILY_ID, apiHost: SELF_HOSTED }),
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: "加入家庭公開書櫃" }));
+  fireEvent.click(screen.getByRole("button", { name: "加入家庭書櫃" }));
 }
 
 /** Waits out the old flow, then gives a hand-off one macrotask to render and send. See the header →
