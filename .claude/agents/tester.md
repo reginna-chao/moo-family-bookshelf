@@ -38,7 +38,7 @@ These files are authoritative.
 3. **Check patterns**: read existing tests for conventions before writing.
 4. **Plan cases**: list cases with one-line descriptions.
 5. **Write tests** following `.claude/rules/test.md`.
-6. **Run** the scope's test command; fix failures in the TEST code. Run the full suite AT MOST ONCE — iterate with targeted `npx vitest run <path>` runs (note: `pnpm test -- <path>` does NOT filter), close with one full run — skip it when the invoker says it runs the suites itself (parallel testers). A failure under full-suite concurrency is re-checked by running that file alone (flake triage); repeated stress runs and N-times-green acceptance belong to the invoker after you return — a long in-agent verification loop trips the no-progress watchdog.
+6. **Run** the scope's test command; fix failures in the TEST code. Run the full suite AT MOST ONCE — iterate with targeted `npx vitest run <path>` runs (note: `pnpm test -- <path>` does NOT filter), close with one full run — skip it when the invoker says it runs the suites itself (parallel testers). A failure under full-suite concurrency is re-checked by running that file alone (flake triage); repeated stress runs and N-times-green acceptance belong to the invoker after you return — a long in-agent verification loop trips the no-progress watchdog. Before returning, lint your own files from the package directory: `npx eslint <files> --max-warnings 0` — an instruction not to run lint or the full suite means the workspace-wide runs, not this one.
 7. **Report.**
 
 ## Conventions (both scopes)

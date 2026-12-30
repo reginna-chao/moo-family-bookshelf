@@ -25,7 +25,7 @@ Your **first actions**:
    raise must clear. The dimension checks below still run in full; the gate only decides what gets REPORTED.
    A P2-tier item is dropped entirely, not downgraded to an Observation.
 5. If `target` adds or edits any string a user will read — UI labels, banners, error messages, empty
-   states, `CHANGELOG.md`, `docs/release-notes/v*.md`, `site/index.html` — → `Read .claude/rules/user-facing-copy.md`
+   states, `CHANGELOG.md`, `docs/release-notes/v*.md`, the `site/` pages that rule lists — → `Read .claude/rules/user-facing-copy.md`
    and review that copy against it. Implementation vocabulary reaching the screen is a finding, not a nitpick.
 6. Read all files/diffs in `target` before starting.
 

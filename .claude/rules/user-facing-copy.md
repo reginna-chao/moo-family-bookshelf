@@ -4,7 +4,8 @@ Applies to every string a non-technical reader will see:
 
 - `CHANGELOG.md`
 - `docs/release-notes/v*.md` (both the English and the 繁體中文 half)
-- `site/index.html`
+- `site/index.html`, `site/privacy-policy.html`, `site/feedback.html` (`site/technical.html` is
+  written for developers and is out of scope)
 - UI strings in `extension/src/`, `pwa/src/` — labels, banners, error messages, empty states
 - Any GitHub Release body
 
@@ -114,6 +115,11 @@ Specifically preserve: exact limits (`每小時 10 次`), exact durations (`6 �
 (`使用官方伺服器的人不受影響`), any `**請更新擴充功能／PWA**` upgrade requirement, and which
 surface the change lands on — a change confined to the Extension, the PWA, or self-hosted servers
 names that surface at the start of the bullet（`PWA：…`）.
+
+A statement about what data is read, stored or sent is repeated on several pages. When one changes,
+grep its key words in `site/*.html` (`technical.html`, summary boxes and `<meta>` included), both
+READMEs, `docs/` and `AGENTS.md`, and correct every copy in the same change; the store listings are
+not in the repo, so name the sentence to the user.
 
 ### Rule 6 — One bullet, one change
 
