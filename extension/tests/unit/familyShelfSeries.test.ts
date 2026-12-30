@@ -8,14 +8,12 @@ import {
 
 /**
  * `shared/src/familyShelf/series.ts`: the grouping behind the family shelf's
- * series view. Members sync at different times, so two copies of one volume may
- * carry different orders and the series different names; the copies must stay
- * together and both be kept, because each has its own owner to borrow from.
+ * series view. It takes merged books, one per `bookId`; how two members' copies
+ * of one volume settle on a single order is covered in `mergeCopies.test.ts`.
  */
 
 interface TestBook {
   bookId: string;
-  owner: string;
   author: string;
   seriesId?: string;
   seriesTitle?: string;
@@ -29,7 +27,6 @@ function volume(
 ): TestBook {
   return {
     bookId,
-    owner: "alice",
     author: `作者${bookId}`,
     seriesId: "s1",
     seriesTitle: "系列一",
@@ -38,14 +35,13 @@ function volume(
   };
 }
 
-const copies = (books: TestBook[]) =>
-  books.map((b) => `${b.bookId}/${b.owner}`);
+const ids = (books: TestBook[]) => books.map((b) => b.bookId);
 
 describe("groupBooksBySeries", () => {
-  it("merges members into one series in volume order, taking the first volume's author", () => {
+  it("collects a series in volume order, taking the first volume's author", () => {
     const [group, ...rest] = groupBooksBySeries([
       volume("v3", 3),
-      volume("v1", 1, { owner: "bob" }),
+      volume("v1", 1),
       volume("v2", 2),
     ]);
     expect(rest).toEqual([]);
@@ -54,52 +50,16 @@ describe("groupBooksBySeries", () => {
       title: "系列一",
       author: "作者v1",
     });
-    expect(copies(group.books)).toEqual(["v1/bob", "v2/alice", "v3/alice"]);
+    expect(ids(group.books)).toEqual(["v1", "v2", "v3"]);
   });
 
-  it("keeps both copies of a volume, in input order", () => {
+  it("keeps volumes that share an order in input order", () => {
     const [group] = groupBooksBySeries([
-      volume("v2", 2),
-      volume("v1", 1),
-      volume("v1", 1, { owner: "bob" }),
-    ]);
-    expect(copies(group.books)).toEqual(["v1/alice", "v1/bob", "v2/alice"]);
-  });
-
-  it.each([
-    { name: "the first copy is the older sync", alice: 1, bob: 3 },
-    { name: "the second copy is the older sync", alice: 3, bob: 1 },
-  ])(
-    "keeps copies adjacent when their orders differ, at the highest order ($name)",
-    ({ alice, bob }) => {
-      const [group] = groupBooksBySeries([
-        volume("v1", alice),
-        volume("v2", 2),
-        volume("v1", bob, { owner: "bob" }),
-        volume("v4", 4),
-      ]);
-      expect(copies(group.books)).toEqual([
-        "v2/alice",
-        "v1/alice",
-        "v1/bob",
-        "v4/alice",
-      ]);
-    },
-  );
-
-  it("keeps copies adjacent when two different books share an order", () => {
-    const [group] = groupBooksBySeries([
-      volume("v1", 1),
+      volume("v3", 2),
       volume("v2", 1),
-      volume("v1", 1, { owner: "bob" }),
-      volume("v2", 1, { owner: "bob" }),
+      volume("v1", 1),
     ]);
-    expect(copies(group.books)).toEqual([
-      "v1/alice",
-      "v1/bob",
-      "v2/alice",
-      "v2/bob",
-    ]);
+    expect(ids(group.books)).toEqual(["v2", "v1", "v3"]);
   });
 
   it("orders numerically past nine volumes", () => {
@@ -108,7 +68,7 @@ describe("groupBooksBySeries", () => {
   });
 
   it("leaves out books without a complete, valid series", () => {
-    const noSeries: TestBook = { bookId: "x", owner: "alice", author: "" };
+    const noSeries: TestBook = { bookId: "x", author: "" };
     expect(
       groupBooksBySeries([
         noSeries,
@@ -135,7 +95,7 @@ describe("groupBooksBySeries", () => {
   it("does not reorder its input", () => {
     const input = [volume("v2", 2), volume("v1", 1)];
     groupBooksBySeries(input);
-    expect(input.map((b) => b.bookId)).toEqual(["v2", "v1"]);
+    expect(ids(input)).toEqual(["v2", "v1"]);
   });
 });
 

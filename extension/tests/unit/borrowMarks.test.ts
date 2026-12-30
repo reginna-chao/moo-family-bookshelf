@@ -284,8 +284,13 @@ describe("countBorrowMarked", () => {
       expected: 2,
     },
     {
-      name: "every member's copy of one book",
+      name: "one book two members share",
       members: [member(LENDER, [BOOK]), member("sibling", [BOOK])],
+      expected: 1,
+    },
+    {
+      name: "a book two members share next to one only the first has",
+      members: [member(LENDER, [BOOK, OTHER_BOOK]), member("sibling", [BOOK])],
       expected: 2,
     },
     {

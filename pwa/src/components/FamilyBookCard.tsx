@@ -4,6 +4,7 @@ import { FavoriteButton } from "@/components/FavoriteButton";
 import { LazyCover } from "@/components/LazyCover";
 import { OverflowMenu } from "@/components/OverflowMenu";
 import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
+import { ownerNames } from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
 import {
@@ -28,28 +29,25 @@ const RIBBON_COLOR: Record<BorrowMark, string> = {
 
 export interface FamilyBookCardProps {
   book: BookWithMember;
-  isOwnBook: boolean;
   showBorrowButton: boolean;
   borrowRequestPending: boolean;
   hideActionLabel: string;
-  /** Whether the viewer has favorited this copy-scoped card (v1.5.0). */
+  /** Whether the viewer has favorited any copy on this card. */
   isFavorite: boolean;
   onBorrowClick: () => void;
   onHideToggle: () => void;
-  /** Toggle favorite/unfavorite for this copy-scoped card (v1.5.0). */
+  /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle: () => void;
 }
 
 function BorrowControl({
-  isOwnBook,
   showBorrowButton,
   borrowRequestPending,
   onBorrowClick,
 }: Pick<
   FamilyBookCardProps,
-  "isOwnBook" | "showBorrowButton" | "borrowRequestPending" | "onBorrowClick"
+  "showBorrowButton" | "borrowRequestPending" | "onBorrowClick"
 >) {
-  if (isOwnBook) return null;
   if (!showBorrowButton) return null;
   return (
     <button
@@ -70,7 +68,6 @@ function BorrowControl({
 /** Grid-layout family-shelf book card (PWA). */
 export function FamilyBookCard({
   book,
-  isOwnBook,
   showBorrowButton,
   borrowRequestPending,
   hideActionLabel,
@@ -128,14 +125,13 @@ export function FamilyBookCard({
             {book.title}
           </p>
           <p className="text-xs text-gray-500 truncate">{book.author}</p>
-          <p className="text-xs text-blue-500 mt-1 truncate">
-            {book.memberName}
+          <p className="text-xs text-blue-500 mt-1 break-words">
+            {ownerNames(book.owners)}
           </p>
         </div>
       </a>
       <div className="flex items-center gap-2 px-2 pb-2">
         <BorrowControl
-          isOwnBook={isOwnBook}
           showBorrowButton={showBorrowButton}
           borrowRequestPending={borrowRequestPending}
           onBorrowClick={onBorrowClick}

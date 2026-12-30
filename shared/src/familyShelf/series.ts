@@ -14,40 +14,29 @@ export interface BookSeriesGroup<T> {
   title: string;
   /** The first volume's author, for the sort menu. */
   author: string;
-  /** Volumes in series order; copies of one book sit next to each other. */
+  /** Volumes in series order. */
   books: T[];
 }
 
-type SeriesBook = Partial<BookSeries> & { bookId: string; author: string };
+type SeriesBook = Partial<BookSeries> & { author: string };
 
 interface SeriesDraft<T> {
   title: string;
   entries: { book: T; seriesOrder: number }[];
 }
 
-/** Members who synced at different times may store different orders for one book: the highest counts,
- *  and books sharing an order follow the input, so all copies of a book stay together. */
-function inSeriesOrder<T extends SeriesBook>(
-  entries: SeriesDraft<T>["entries"],
-): T[] {
-  const ranks = new Map<string, { order: number; firstIndex: number }>();
-  const ranked = entries.map(({ book, seriesOrder }, index) => {
-    const rank = ranks.get(book.bookId) ?? { order: 0, firstIndex: index };
-    rank.order = Math.max(rank.order, seriesOrder);
-    ranks.set(book.bookId, rank);
-    return { book, rank };
-  });
-  ranked.sort(
-    (a, b) =>
-      a.rank.order - b.rank.order || a.rank.firstIndex - b.rank.firstIndex,
-  );
-  return ranked.map(({ book }) => book);
+/** Volumes by order in the series; those sharing an order keep the input's order. */
+function inSeriesOrder<T>(entries: SeriesDraft<T>["entries"]): T[] {
+  return [...entries]
+    .sort((a, b) => a.seriesOrder - b.seriesOrder)
+    .map(({ book }) => book);
 }
 
 /**
  * Group books by series id, in the order each series first appears. A book
- * without a complete, valid series is left out. Two members' copies of one
- * volume are both kept (different owners to borrow from). Pure.
+ * without a complete, valid series is left out. Expects merged books, one per
+ * `bookId` (`mergeBookCopies` in `mergeCopies.ts`, which also settles the order
+ * when members' copies disagree); duplicates are not merged here. Pure.
  */
 export function groupBooksBySeries<T extends SeriesBook>(
   books: readonly T[],

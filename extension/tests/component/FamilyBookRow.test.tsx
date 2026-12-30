@@ -8,6 +8,7 @@ import {
   BORROW_MARK_LABEL,
   type BorrowMark,
 } from "moo-family-bookshelf-shared/borrow/marks";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * FamilyBookRow: the list-view row, its link attributes, and the two server-supplied URL gates
@@ -47,7 +48,7 @@ function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
     readmooUrl: "https://readmoo.com/book/book-1",
     category: "",
     isShared: BoolFlag.TRUE,
-    memberName: "Alice",
+    owners: [bookOwner("Alice")],
     isUpdated: BoolFlag.FALSE,
     ...overrides,
   };
@@ -61,6 +62,22 @@ describe("FamilyBookRow", () => {
     expect(screen.getByText("測試作者")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
   });
+
+  it.each([{ isMobile: false }, { isMobile: true }])(
+    "lists every owner in one badge (isMobile: $isMobile)",
+    ({ isMobile }) => {
+      render(
+        <FamilyBookRow
+          book={makeBook({ owners: [bookOwner("小明"), bookOwner("大明")] })}
+          isMobile={isMobile}
+        />,
+      );
+
+      expect(
+        screen.getAllByText(/小明|大明/).map((el) => el.textContent),
+      ).toEqual(["小明、大明"]);
+    },
+  );
 
   it("shows update badge when isUpdated is TRUE", () => {
     render(<FamilyBookRow book={makeBook({ isUpdated: BoolFlag.TRUE })} />);
@@ -255,9 +272,7 @@ describe("FamilyBookRow", () => {
 
   describe("owner badge placement (isMobile)", () => {
     it("renders the owner badge as a trailing sibling on desktop (isMobile omitted)", () => {
-      const { container } = render(
-        <FamilyBookRow book={makeBook({ memberName: "Alice" })} />,
-      );
+      const { container } = render(<FamilyBookRow book={makeBook()} />);
 
       const badge = screen.getByText("Alice");
       // Desktop badge is the trailing `.moo-book-row__member` sibling of __info,
@@ -271,7 +286,7 @@ describe("FamilyBookRow", () => {
 
     it("renders the owner badge stacked inside __info on mobile (isMobile true)", () => {
       const { container } = render(
-        <FamilyBookRow book={makeBook({ memberName: "Alice" })} isMobile />,
+        <FamilyBookRow book={makeBook()} isMobile />,
       );
 
       const badge = screen.getByText("Alice");

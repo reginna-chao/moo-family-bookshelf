@@ -19,9 +19,9 @@ import { memberFilterTrigger } from "./helpers/memberFilter";
  * cards, an open series and the way back, with where the keyboard focus lands at each step.
  *
  * Fixture: Alice and Bob both share 「啟程」 (one bookId) but synced at different times, so their copies
- * carry different orders and titles; 「中途」 sits between the two stored orders. No volume title holds
- * its series' name, so a hit for the name can only come from the series field. Carol shares one book
- * without a series.
+ * carry different orders and titles; the shelf merges them into one volume under Alice's title, the
+ * first in the list. 「中途」 sits between the two stored orders. No volume title holds its series' name,
+ * so a hit for the name can only come from the series field. Carol shares one book without a series.
  *
  * Mock policy: only the ApiClient and `chrome.storage` are stubbed. Cases that search install fake
  * timers after the shelf has loaded, to step the search debounce; they never use `waitFor`.
@@ -91,13 +91,15 @@ const ALICE_BOOKS = [
   }),
   book("210000000000006", "單行本"),
 ];
+/** Bob's title for 「啟程」; on screen only where Alice's copy is filtered out. */
+const BOB_TITLE = "啟程（新版）";
 const BOB_BOOKS = [
-  book(FIRST_ID, "啟程（新版）", galaxy(3), "https://evil.example/x.jpg"),
+  book(FIRST_ID, BOB_TITLE, galaxy(3), "https://evil.example/x.jpg"),
 ];
 const CAROL_BOOKS = [book("210000000000007", "食譜")];
 
-/** Highest stored order wins for 「啟程」 (3), so both copies follow 「中途」 (2), side by side. */
-const GALAXY_VOLUMES = ["中途", "啟程", "啟程（新版）", "終點"];
+/** The highest stored order wins for 「啟程」 (3), so it follows 「中途」 (2). */
+const GALAXY_VOLUMES = ["中途", "啟程", "終點"];
 const ALL_TITLES = [...GALAXY_VOLUMES, "潛航", "單行本", "食譜"];
 
 interface MockOpts {
@@ -223,7 +225,9 @@ const backButton = () => screen.getByRole("button", { name: "返回系列" });
 
 /** Book titles on screen, in document order. */
 function shownTitles(): string[] {
-  const found = ALL_TITLES.flatMap((title) => screen.queryAllByText(title));
+  const found = [...ALL_TITLES, BOB_TITLE].flatMap((title) =>
+    screen.queryAllByText(title),
+  );
   found.sort((a, b) =>
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
   );
@@ -291,7 +295,7 @@ function searchCount(): string | null {
 
 const COUNT_TEXT = {
   oneSeries: "顯示 1 / 2 個系列",
-  galaxyBooks: "顯示 4 / 7 本",
+  galaxyBooks: "顯示 3 / 6 本",
 };
 
 describe("FamilyShelf — series view", () => {
@@ -321,14 +325,14 @@ describe("FamilyShelf — series view", () => {
       expect(groupingButton("書籍")).toHaveAttribute("aria-pressed", "false");
       expect(groupingButton("系列")).toHaveAttribute("aria-pressed", "true");
       expect(shownTitles()).toEqual([]);
-      // Both family copies of 「啟程」 count.
-      expect(querySeriesCard(GALAXY, 4)).toBeInTheDocument();
+      // The two family copies of 「啟程」 count once.
+      expect(querySeriesCard(GALAXY, 3)).toBeInTheDocument();
       expect(querySeriesCard(OCEAN, 1)).toBeInTheDocument();
       expect(screen.queryByRole("group", viewMode)).not.toBeInTheDocument();
 
       fireEvent.click(groupingButton("書籍"));
       expect([...shownTitles()].sort()).toEqual([...ALL_TITLES].sort());
-      expect(querySeriesCard(GALAXY, 4)).toBeNull();
+      expect(querySeriesCard(GALAXY, 3)).toBeNull();
     });
 
     it("counts only the volumes the member filter leaves, and stays on series", async () => {
@@ -340,6 +344,8 @@ describe("FamilyShelf — series view", () => {
       expect(groupingButton("系列")).toHaveAttribute("aria-pressed", "true");
       expect(querySeriesCard(GALAXY, 1)).toBeInTheDocument();
       expect(screen.queryByText(OCEAN)).not.toBeInTheDocument();
+      openSeries(GALAXY, 1);
+      expect(shownTitles()).toEqual([BOB_TITLE]);
     });
   });
 
@@ -347,26 +353,27 @@ describe("FamilyShelf — series view", () => {
   it("sorts the cards by the sort menu, and an open series always by volume", async () => {
     await renderShelf();
     showSeries();
-    expect(shownSeries()).toEqual([`${GALAXY}4 本`, `${OCEAN}1 本`]);
+    expect(shownSeries()).toEqual([`${GALAXY}3 本`, `${OCEAN}1 本`]);
 
     chooseSort("書名 A → Z");
-    expect(shownSeries()).toEqual([`${OCEAN}1 本`, `${GALAXY}4 本`]);
+    expect(shownSeries()).toEqual([`${OCEAN}1 本`, `${GALAXY}3 本`]);
 
     chooseSort("書名 Z → A");
-    expect(shownSeries()).toEqual([`${GALAXY}4 本`, `${OCEAN}1 本`]);
-    openSeries(GALAXY, 4);
+    expect(shownSeries()).toEqual([`${GALAXY}3 本`, `${OCEAN}1 本`]);
+    openSeries(GALAXY, 3);
     expect(shownTitles()).toEqual(GALAXY_VOLUMES);
   });
 
   describe("an open series", () => {
-    it("lists its volumes in order, two members' copies side by side, under its own header", async () => {
+    it("lists its volumes in order, a volume two members share once, under its own header", async () => {
       await renderShelf();
       showSeries();
-      openSeries(GALAXY, 4);
+      openSeries(GALAXY, 3);
 
       expect(shownTitles()).toEqual(GALAXY_VOLUMES);
       expect(screen.getByRole("heading", { name: GALAXY })).toBeInTheDocument();
-      expect(screen.getByText("4 本")).toBeInTheDocument();
+      expect(screen.getByText("Alice、Bob")).toBeInTheDocument();
+      expect(screen.getByText("3 本")).toBeInTheDocument();
       expect(
         screen.queryByRole("textbox", { name: "搜尋書名或作者" }),
       ).not.toBeInTheDocument();
@@ -382,17 +389,17 @@ describe("FamilyShelf — series view", () => {
 
       expect(shownTitles()).toEqual([]);
       expect(seriesCard(OCEAN, 1)).toHaveFocus();
-      expect(seriesCard(GALAXY, 4)).not.toHaveFocus();
+      expect(seriesCard(GALAXY, 3)).not.toHaveFocus();
     });
 
-    it("lets the viewer borrow a copy from the member it belongs to", async () => {
+    it("lets the viewer borrow a volume from an owner, by that owner's title", async () => {
       const { createBorrowRequest } = await renderShelf();
       showSeries();
-      openSeries(GALAXY, 4);
+      openSeries(GALAXY, 3);
 
       await act(async () => {
         fireEvent.click(
-          within(cardOf("啟程（新版）")).getByRole("button", {
+          within(cardOf("啟程")).getByRole("button", {
             name: "申請借閱",
           }),
         );
@@ -401,7 +408,11 @@ describe("FamilyShelf — series view", () => {
       expect(createBorrowRequest).toHaveBeenCalledTimes(1);
       expect(createBorrowRequest).toHaveBeenCalledWith(
         "fam-1",
-        expect.objectContaining({ bookId: FIRST_ID, ownerId: BOB_ID }),
+        expect.objectContaining({
+          bookId: FIRST_ID,
+          bookTitle: "啟程",
+          ownerId: ALICE_ID,
+        }),
       );
     });
 
@@ -423,10 +434,10 @@ describe("FamilyShelf — series view", () => {
       expect(backButton()).toBeInTheDocument();
     });
 
-    it("lets the viewer favorite one copy and hide another", async () => {
+    it("lets the viewer favorite one volume and hide another", async () => {
       await renderShelf();
       showSeries();
-      openSeries(GALAXY, 4);
+      openSeries(GALAXY, 3);
 
       fireEvent.click(
         within(cardOf("啟程")).getByRole("button", { name: "加入最愛" }),
@@ -437,8 +448,8 @@ describe("FamilyShelf — series view", () => {
       expect(favorites).toEqual(["啟程"]);
 
       hideBook("中途");
-      expect(shownTitles()).toEqual(["啟程", "啟程（新版）", "終點"]);
-      expect(screen.getByText("3 本")).toBeInTheDocument();
+      expect(shownTitles()).toEqual(["啟程", "終點"]);
+      expect(screen.getByText("2 本")).toBeInTheDocument();
     });
 
     it("goes back to the list with the focus on the list itself once its last volume is hidden", async () => {
@@ -455,7 +466,7 @@ describe("FamilyShelf — series view", () => {
       const focused = document.activeElement;
       expect(focused).not.toBe(document.body);
       expect(focused).toHaveAttribute("tabindex", "-1");
-      expect(focused).toContainElement(seriesCard(GALAXY, 4));
+      expect(focused).toContainElement(seriesCard(GALAXY, 3));
     });
 
     it("closes when its last volume is unshared, and does not open by itself when it is shared again", async () => {
@@ -475,7 +486,7 @@ describe("FamilyShelf — series view", () => {
         screen.queryByRole("button", { name: "返回系列" }),
       ).not.toBeInTheDocument();
       expect(querySeriesCard(OCEAN, 1)).toBeNull();
-      expect(querySeriesCard(GALAXY, 4)).toBeInTheDocument();
+      expect(querySeriesCard(GALAXY, 3)).toBeInTheDocument();
 
       setOceanShared(true);
       await refresh();
@@ -503,22 +514,28 @@ describe("FamilyShelf — series view", () => {
 
       search(GALAXY);
 
-      expect(querySeriesCard(GALAXY, 4)).toBeInTheDocument();
+      expect(querySeriesCard(GALAXY, 3)).toBeInTheDocument();
       expect(screen.queryByText(OCEAN)).not.toBeInTheDocument();
       expect(searchCount()).toBe(COUNT_TEXT.oneSeries);
     });
 
-    it("counts and opens only the matching volumes, with no result count while open", async () => {
-      await renderShelf();
-      showSeries();
-      vi.useFakeTimers();
+    it.each([
+      { name: "the title shown", term: "啟程" },
+      { name: "the other owner's title", term: "新版" },
+    ])(
+      "counts and opens only the volume found by $name, with no result count while open",
+      async ({ term }) => {
+        await renderShelf();
+        showSeries();
+        vi.useFakeTimers();
 
-      search("啟程");
-      openSeries(GALAXY, 2);
+        search(term);
+        openSeries(GALAXY, 1);
 
-      expect(shownTitles()).toEqual(["啟程", "啟程（新版）"]);
-      expect(searchCount()).toBeNull();
-    });
+        expect(shownTitles()).toEqual(["啟程"]);
+        expect(searchCount()).toBeNull();
+      },
+    );
 
     it("never takes the focus from the search box when the card returned to re-appears", async () => {
       await renderShelf();
@@ -552,7 +569,7 @@ describe("FamilyShelf — series view", () => {
     it("stacks different covers in volume order, leaving out repeats and foreign hosts", async () => {
       await renderShelf();
       showSeries();
-      expect(coversOf(seriesCard(GALAXY, 4))).toEqual({
+      expect(coversOf(seriesCard(GALAXY, 3))).toEqual({
         layers: 2,
         images: [cover(1), cover(4)],
       });
@@ -594,19 +611,19 @@ describe("FamilyShelf — series view", () => {
 
     it("pages the series, and lists every volume of an open one", async () => {
       await renderShelf({}, 1);
-      expect(loadMore()).toBe("載入更多（已顯示 1 / 共 7 本）");
+      expect(loadMore()).toBe("載入更多（已顯示 1 / 共 6 本）");
 
       showSeries();
       expect(loadMore()).toBe("載入更多（已顯示 1 / 共 2 個系列）");
       expect(screen.queryByText(OCEAN)).not.toBeInTheDocument();
 
-      openSeries(GALAXY, 4);
+      openSeries(GALAXY, 3);
       expect(shownTitles()).toEqual(GALAXY_VOLUMES);
       expect(loadMore()).toBeNull();
       fireEvent.click(backButton());
 
       fireEvent.click(screen.getByRole("button", { name: /^載入更多/ }));
-      expect(querySeriesCard(GALAXY, 4)).toBeInTheDocument();
+      expect(querySeriesCard(GALAXY, 3)).toBeInTheDocument();
       expect(querySeriesCard(OCEAN, 1)).toBeInTheDocument();
       expect(loadMore()).toBeNull();
     });

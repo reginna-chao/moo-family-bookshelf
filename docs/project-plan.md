@@ -1015,6 +1015,7 @@ jobs:
   - **可隱藏對象**：家庭書櫃中任一張卡片，含自己開放的書（隱藏自己的只影響自己的 view，家人仍看得到）。
   - **key 模型（copy-scoped）**：偏好以 `{ownerId}:{bookId}` 為單位（ownerId = 64 字元 SHA-256 hex，`:` 分隔安全）。
     對應家庭書櫃「依成員分組、不去重」的渲染（同書名不同成員 = 兩張卡 = 兩筆獨立紀錄）。
+    （後續更新：渲染已改為把相同 `bookId` 的書合併成一張卡，按一次會套用到卡片上的每一本；儲存單位不變，見 `docs/architecture.md`〈家庭書櫃聚合 API〉。）
   - **儲存位置**：觀看者自己的 `user:{userId}` record 新增 `familyShelfPrefs.hidden: string[]`（持久化、跨 Extension/PWA、不隨家庭變動）。
   - **持久化方式**：toggle 即時生效（optimistic）+ debounce 後 `PUT /api/user/:id/family-prefs` 全量覆寫。
     隱藏是檢視偏好、非分享設定，**不受 Invariant 3（save-before-sync）約束**，無需手動儲存按鈕。

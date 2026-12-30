@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { BookCard, BookWithMember } from "@/dialog/BookCard";
 import { BoolFlag } from "@/api/client";
+import { bookOwner } from "../helpers/bookOwner";
 
 function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
   return {
@@ -16,7 +17,7 @@ function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
     category: "",
     isShared: BoolFlag.TRUE,
     isUpdated: BoolFlag.FALSE,
-    memberName: "Alice",
+    owners: [bookOwner("Alice")],
     ...overrides,
   };
 }

@@ -28,6 +28,9 @@ import {
  * Mock policy: only the ApiClient and `chrome.storage` are stubbed. The 借閱過 view's trigger carries
  * the same text as the 借閱過 mark, so a mark is always looked up inside its own card (`markOf`).
  *
+ * The viewer owns a copy of the remembered book too, under another title. 所有人的書 merges the two into
+ * one card with the viewer's title (the first copy) and the mark of Alice's copy.
+ *
  * An empty result prints one of two lines, or the whole-shelf empty screen when nobody shares anything.
  * The search case installs fake timers only after the shelf has loaded, to step the search debounce.
  *
@@ -227,7 +230,7 @@ describe("FamilyShelf — borrow marks", () => {
   });
 
   it.each([{ view: "grid" }, { view: "list" }])(
-    "marks a loan, a returned book and a remembered book in the $view view, never the viewer's own copy",
+    "marks a loan, a returned book and a remembered book in the $view view, never the viewer's copy on its own",
     async ({ view }) => {
       await renderShelf(createMockApiClient().apiClient);
       if (view === "list") {
@@ -235,11 +238,19 @@ describe("FamilyShelf — borrow marks", () => {
       }
       selectFilter("所有人的書");
 
-      expect(shownTitles()).toEqual(ALL_TITLES);
+      expect(shownTitles()).toEqual([
+        LENT.title,
+        RETURNED.title,
+        NEVER.title,
+        OWN_COPY.title,
+      ]);
       expect(markOf(LENT.title)).toBe(BORROW_MARK_LABEL.borrowing);
       expect(markOf(RETURNED.title)).toBe(BORROW_MARK_LABEL.borrowed);
-      expect(markOf(REMEMBERED.title)).toBe(BORROW_MARK_LABEL.borrowed);
       expect(markOf(NEVER.title)).toBeNull();
+      expect(markOf(OWN_COPY.title)).toBe(BORROW_MARK_LABEL.borrowed);
+
+      selectFilter("自己的書");
+      expect(shownTitles()).toEqual([OWN_COPY.title]);
       expect(markOf(OWN_COPY.title)).toBeNull();
     },
   );

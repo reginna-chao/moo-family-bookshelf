@@ -6,13 +6,8 @@ import {
 } from "moo-family-bookshelf-shared/borrow/messages";
 import { useBorrowAction } from "@/dialog/useBorrowAction";
 import { ApiError, AUTH_REFRESH_RATE_LIMITED } from "@/api/types";
-import {
-  BoolFlag,
-  BorrowStatus,
-  type ApiClient,
-  type BorrowRequest,
-} from "@/api/client";
-import type { FamilyShelfBook } from "@/dialog/useFamilyShelfBooks";
+import { BorrowStatus, type ApiClient, type BorrowRequest } from "@/api/client";
+import { bookOwner } from "../../helpers/bookOwner";
 
 /**
  * The Extension half of the 「申請借閱」 action hook. `pwa/tests/unit/hooks/
@@ -61,19 +56,8 @@ const FAMILY_ID = "fam-1";
 const VIEWER_ID = "user-self";
 const OWNER_ID = "user-alice";
 
-const BOOK: FamilyShelfBook = {
-  bookId: "b1",
-  title: "書一",
-  author: "作者一",
-  isbn: "9789571234567",
-  coverUrl: "https://cdn.readmoo.com/cover/b1.jpg",
-  readmooUrl: "https://readmoo.com/book/b1",
-  category: "文學",
-  isShared: BoolFlag.TRUE,
-  memberName: "Alice",
-  ownerId: OWNER_ID,
-  isUpdated: BoolFlag.FALSE,
-};
+const BOOK_ID = "b1";
+const OWNER = bookOwner("Alice", { ownerId: OWNER_ID });
 
 /** Every code the shared copy table maps, driven end-to-end through the hook. */
 const MAPPED_CODES = [
@@ -159,21 +143,21 @@ describe("useBorrowAction", () => {
   });
 
   describe("borrow — success path", () => {
-    it("sends the book's fields to createBorrowRequest and refreshes the list", async () => {
+    it("asks the owner for the book by their own copy's title, author and cover, and refreshes the list", async () => {
       const { result, createBorrowRequest, refreshBorrowRequests } =
         renderBorrowAction();
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(createBorrowRequest).toHaveBeenCalledTimes(1);
       expect(createBorrowRequest).toHaveBeenCalledWith(FAMILY_ID, {
-        bookId: BOOK.bookId,
-        bookTitle: BOOK.title,
-        bookAuthor: BOOK.author,
-        bookCoverUrl: BOOK.coverUrl,
-        ownerId: BOOK.ownerId,
+        bookId: BOOK_ID,
+        bookTitle: OWNER.title,
+        bookAuthor: OWNER.author,
+        bookCoverUrl: OWNER.coverUrl,
+        ownerId: OWNER_ID,
       });
       expect(refreshBorrowRequests).toHaveBeenCalledTimes(1);
       expect(result.current.failureText).toBe("");
@@ -191,7 +175,7 @@ describe("useBorrowAction", () => {
         });
 
         await act(async () => {
-          await result.current.borrow(BOOK);
+          await result.current.borrow(BOOK_ID, OWNER);
         });
 
         expect(result.current.failureText).toBe(buildBorrowFailureText(code));
@@ -213,7 +197,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(BORROW_FAILURE_FALLBACK_TEXT);
@@ -228,7 +212,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(BORROW_FAILURE_FALLBACK_TEXT);
@@ -246,7 +230,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(
@@ -265,7 +249,9 @@ describe("useBorrowAction", () => {
       const { result } = renderBorrowAction({ refreshBorrowRequests });
 
       await act(async () => {
-        await expect(result.current.borrow(BOOK)).resolves.toBeUndefined();
+        await expect(
+          result.current.borrow(BOOK_ID, OWNER),
+        ).resolves.toBeUndefined();
       });
 
       expect(refreshBorrowRequests).toHaveBeenCalledTimes(1);
@@ -282,14 +268,14 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
       expect(result.current.failureText).toBe(
         buildBorrowFailureText("RATE_LIMITED"),
       );
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe("");
@@ -308,7 +294,9 @@ describe("useBorrowAction", () => {
         });
 
         await act(async () => {
-          await expect(result.current.borrow(BOOK)).resolves.toBeUndefined();
+          await expect(
+            result.current.borrow(BOOK_ID, OWNER),
+          ).resolves.toBeUndefined();
         });
       },
     );
@@ -327,13 +315,13 @@ describe("useBorrowAction", () => {
       expect(result.current.failureKey).toBe(0);
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
       const firstKey = result.current.failureKey;
       const firstText = result.current.failureText;
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(firstText);
@@ -352,12 +340,12 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
       const failedKey = result.current.failureKey;
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe("");
@@ -378,7 +366,7 @@ describe("useBorrowAction", () => {
       const keys: number[] = [];
       for (let i = 0; i < 3; i += 1) {
         await act(async () => {
-          await result.current.borrow(BOOK);
+          await result.current.borrow(BOOK_ID, OWNER);
         });
         keys.push(result.current.failureKey);
       }
@@ -402,7 +390,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(RECOVERY_COPY);
@@ -423,7 +411,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(
@@ -446,7 +434,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(
@@ -465,7 +453,7 @@ describe("useBorrowAction", () => {
       });
 
       await act(async () => {
-        await result.current.borrow(BOOK);
+        await result.current.borrow(BOOK_ID, OWNER);
       });
 
       expect(result.current.failureText).toBe(

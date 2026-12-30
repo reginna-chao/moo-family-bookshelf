@@ -3,6 +3,10 @@ import { BookEntry, BoolFlag } from "../api/client";
 import { FavoriteButton } from "./FavoriteButton";
 import { LazyCover } from "./LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu";
+import {
+  ownerNames,
+  type BookOwner,
+} from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
 import {
@@ -17,12 +21,14 @@ const BORROW_RIBBON_CLASS: Record<BorrowMark, string> = {
     "moo-book-card__borrow-ribbon moo-book-card__borrow-ribbon--borrowed",
 };
 
+/** A family-shelf book as the card and the row draw it: one entry per book, whoever owns it. */
 export interface BookWithMember extends BookEntry {
-  memberName: string;
+  /** Every listed member who shares the book, at least one. */
+  owners: BookOwner[];
   isUpdated: BoolFlag;
-  /** The viewer's borrow mark on this copy; absent = never borrowed. */
+  /** The viewer's borrow mark on this book; absent = never borrowed. */
   borrowMark?: BorrowMark;
-  /** The series name, so a search finds volumes whose title lacks it. */
+  /** Extra text a search finds the book by: its series name, the other copy's title. */
   searchAlias?: string;
 }
 
@@ -34,13 +40,13 @@ export interface BookCardProps {
   onBorrowClick?: () => void;
   /** Disables the borrow button (e.g. an existing PENDING request). */
   borrowRequestPending?: boolean;
-  /** Toggle hide/unhide for this copy-scoped card (v1.5.0). */
+  /** Toggle hide/unhide for every copy on this card. */
   onHideToggle?: () => void;
   /** Label for the hide/unhide menu item, e.g. "隱藏書籍" / "取消隱藏". */
   hideActionLabel?: string;
-  /** Whether the viewer has favorited this copy-scoped card (v1.5.0). */
+  /** Whether the viewer has favorited any copy on this card. */
   isFavorite?: boolean;
-  /** Toggle favorite/unfavorite for this copy-scoped card (v1.5.0). */
+  /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle?: () => void;
 }
 
@@ -152,7 +158,9 @@ export function BookCard({
           {book.author && (
             <span className="moo-book-card__author">{book.author}</span>
           )}
-          <span className="moo-book-card__member">{book.memberName}</span>
+          <span className="moo-book-card__member">
+            {ownerNames(book.owners)}
+          </span>
         </div>
       </a>
       <div className="moo-book-card__actions">

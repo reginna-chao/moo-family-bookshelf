@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { useEffect } from "react";
 import { FamilyDataProvider, useFamilyData } from "@/dialog/FamilyDataContext";
 import { useBorrowAction, type BorrowAction } from "@/dialog/useBorrowAction";
-import type { FamilyShelfBook } from "@/dialog/useFamilyShelfBooks";
 import { BoolFlag } from "@/api/client";
 import type { ApiClient, BookEntry, FamilyBookshelf } from "@/api/client";
 import {
@@ -16,6 +15,7 @@ import {
 } from "@/constants";
 import { buildStorePageIndex } from "moo-family-bookshelf-shared/storePage/index";
 import { createAccountSettingsServer } from "../helpers/accountSettingsServer";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * FamilyDataProvider exposes a `reloadSignal` prop: bumping the number re-runs
@@ -736,20 +736,6 @@ describe("FamilyDataProvider store-page chip index", () => {
 /** #464: once the family tree is torn down the client may already point at another server, so a
  *  refresh that an `await` resumes after the provider unmounted must send nothing. */
 describe("FamilyDataProvider after unmount", () => {
-  const BOOK: FamilyShelfBook = {
-    bookId: "210000000000001",
-    title: "書",
-    author: "作者",
-    isbn: "",
-    coverUrl: "",
-    readmooUrl: "",
-    category: "",
-    isShared: BoolFlag.TRUE,
-    memberName: "Alice",
-    isUpdated: BoolFlag.FALSE,
-    ownerId: "user-2",
-  };
-
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(chrome.storage.local.get).mockResolvedValue({} as never);
@@ -818,7 +804,7 @@ describe("FamilyDataProvider after unmount", () => {
     expect(refreshesSent()).toEqual({ borrow: 1, members: 1, bookshelf: 1 });
     vi.clearAllMocks();
 
-    const borrowing = borrow(BOOK);
+    const borrowing = borrow("210000000000001", bookOwner("Alice"));
     unmount();
     answerCreate();
     await borrowing;

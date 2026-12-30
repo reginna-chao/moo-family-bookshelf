@@ -1,3 +1,8 @@
+import {
+  borrowTarget,
+  copiesToToggle,
+  type BookOwner,
+} from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import { BookCard } from "./BookCard";
 import { FamilyBookRow } from "./FamilyBookRow";
 import type { FamilyShelfBook } from "./useFamilyShelfBooks";
@@ -14,13 +19,13 @@ export interface FamilyShelfBookListProps {
   viewerCanLend: boolean;
   memberCanLendMap: Map<string, boolean>;
   pendingBookIds: Set<string>;
-  onBorrow: (book: FamilyShelfBook) => void;
+  onBorrow: (bookId: string, owner: BookOwner) => void;
   onToggleHidden: (ownerId: string, bookId: string) => void;
-  /** Whether a copy-scoped card is currently hidden by the viewer. */
+  /** Whether one owner's copy is currently hidden by the viewer. */
   isHidden: (ownerId: string, bookId: string) => boolean;
-  /** Whether a copy-scoped card is favorited by the viewer. */
+  /** Whether one owner's copy is favorited by the viewer. */
   isFavorite: (ownerId: string, bookId: string) => boolean;
-  /** Toggle a card's favorite state (v1.5.0). */
+  /** Toggle the favorite state of one owner's copy. */
   onToggleFavorite: (ownerId: string, bookId: string) => void;
 }
 
@@ -50,28 +55,40 @@ export function FamilyShelfBookList({
   }
 
   const renderBook = (book: FamilyShelfBook) => {
-    const ownerCanLend = memberCanLendMap.get(book.ownerId) ?? true;
-    const isOwnBook = book.ownerId === userId;
-    const showBorrowButton = !isOwnBook && viewerCanLend && ownerCanLend;
-    const borrowRequestPending = pendingBookIds.has(book.bookId);
-    const key = `${book.memberName}-${book.bookId}`;
-    const hideActionLabel = isHidden(book.ownerId, book.bookId)
-      ? "取消隱藏"
-      : "隱藏書籍";
+    const { bookId, owners } = book;
+    const isOwnerHidden = (ownerId: string) => isHidden(ownerId, bookId);
+    const isOwnerFavorite = (ownerId: string) => isFavorite(ownerId, bookId);
+    // A partly hidden book is still on screen, so its action stays "hide".
+    const hidden = owners.every((owner) => isOwnerHidden(owner.ownerId));
+    const favorited = owners.some((owner) => isOwnerFavorite(owner.ownerId));
+    const lender = borrowTarget(
+      owners,
+      userId,
+      viewerCanLend,
+      memberCanLendMap,
+    );
     const shared = {
       book,
-      showBorrowButton,
-      borrowRequestPending,
-      onBorrowClick: () => onBorrow(book),
-      onHideToggle: () => onToggleHidden(book.ownerId, book.bookId),
-      hideActionLabel,
-      isFavorite: isFavorite(book.ownerId, book.bookId),
-      onFavoriteToggle: () => onToggleFavorite(book.ownerId, book.bookId),
+      showBorrowButton: lender !== undefined,
+      borrowRequestPending: pendingBookIds.has(bookId),
+      onBorrowClick: () => {
+        if (lender) onBorrow(bookId, lender);
+      },
+      onHideToggle: () =>
+        copiesToToggle(owners, isOwnerHidden, !hidden).forEach((ownerId) =>
+          onToggleHidden(ownerId, bookId),
+        ),
+      hideActionLabel: hidden ? "取消隱藏" : "隱藏書籍",
+      isFavorite: favorited,
+      onFavoriteToggle: () =>
+        copiesToToggle(owners, isOwnerFavorite, !favorited).forEach((ownerId) =>
+          onToggleFavorite(ownerId, bookId),
+        ),
     };
     if (viewMode === "row") {
-      return <FamilyBookRow key={key} {...shared} isMobile={isMobile} />;
+      return <FamilyBookRow key={bookId} {...shared} isMobile={isMobile} />;
     }
-    return <BookCard key={key} {...shared} />;
+    return <BookCard key={bookId} {...shared} />;
   };
 
   return (

@@ -6,6 +6,7 @@ import {
 } from "moo-family-bookshelf-shared/borrow/marks";
 import { BookCard, type BookWithMember } from "@/dialog/BookCard";
 import { BoolFlag } from "@/api/client";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * The grid card's borrow ribbon. Mirrored by the "borrow mark" describe of
@@ -23,7 +24,7 @@ function makeBook(borrowMark?: BorrowMark): BookWithMember {
     category: "",
     isShared: BoolFlag.TRUE,
     isUpdated: BoolFlag.FALSE,
-    memberName: "Alice",
+    owners: [bookOwner("Alice")],
     borrowMark,
   };
 }

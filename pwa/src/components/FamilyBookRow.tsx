@@ -1,10 +1,11 @@
 import React from "react";
 import { BookOpen } from "lucide-react";
 import { BoolFlag } from "@/api/client";
-import type { BookEntry } from "@/api/client";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { LazyCover } from "@/components/LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu";
+import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
+import { ownerNames } from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
 import {
@@ -17,26 +18,18 @@ const BORROW_PILL_COLOR: Record<BorrowMark, string> = {
   borrowed: "bg-gray-200 text-gray-700",
 };
 
-export interface FamilyBookRowBook extends BookEntry {
-  memberName: string;
-  ownerId: string;
-  isUpdated: BoolFlag;
-  /** The viewer's borrow mark on this copy; absent = never borrowed. */
-  borrowMark?: BorrowMark;
-}
-
 export interface FamilyBookRowProps {
-  book: FamilyBookRowBook;
+  book: BookWithMember;
   showBorrowButton?: boolean;
   borrowRequestPending?: boolean;
   onBorrowClick?: () => void;
-  /** Toggle hide/unhide for this copy-scoped card (v1.5.0). */
+  /** Toggle hide/unhide for every copy on this card. */
   onHideToggle?: () => void;
   /** Label for the hide/unhide menu item, e.g. "隱藏書籍" / "取消隱藏". */
   hideActionLabel?: string;
-  /** Whether the viewer has favorited this copy-scoped card (v1.5.0). */
+  /** Whether the viewer has favorited any copy on this card. */
   isFavorite?: boolean;
-  /** Toggle favorite/unfavorite for this copy-scoped card (v1.5.0). */
+  /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle?: () => void;
 }
 
@@ -94,22 +87,25 @@ export function FamilyBookRow({
           </span>
         )}
       </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-[13px] md:text-sm font-medium text-gray-900 truncate">
-          {book.title}
-        </p>
-        <p className="text-xs text-gray-500 truncate">{book.author}</p>
-        {book.borrowMark && (
-          <p
-            className={`w-fit mt-0.5 text-xs font-semibold px-1.5 rounded-full leading-4 ${BORROW_PILL_COLOR[book.borrowMark]}`}
-          >
-            {BORROW_MARK_LABEL[book.borrowMark]}
+      {/* On a phone the names go under the author: beside it they would leave the title no room. */}
+      <div className="flex-1 min-w-0 flex flex-col items-start md:flex-row md:items-center md:gap-3">
+        <div className="w-full min-w-0 md:w-auto md:flex-1">
+          <p className="text-[13px] md:text-sm font-medium text-gray-900 truncate">
+            {book.title}
           </p>
-        )}
+          <p className="text-xs text-gray-500 truncate">{book.author}</p>
+          {book.borrowMark && (
+            <p
+              className={`w-fit mt-0.5 text-xs font-semibold px-1.5 rounded-full leading-4 ${BORROW_PILL_COLOR[book.borrowMark]}`}
+            >
+              {BORROW_MARK_LABEL[book.borrowMark]}
+            </p>
+          )}
+        </div>
+        <span className="text-xs text-blue-500 bg-blue-50 px-1.5 py-0.5 mt-0.5 max-w-full md:mt-0 md:max-w-[40%] break-words rounded-xl">
+          {ownerNames(book.owners)}
+        </span>
       </div>
-      <span className="text-xs text-blue-500 bg-blue-50 px-1.5 py-0.5 rounded-full flex-shrink-0 whitespace-nowrap">
-        {book.memberName}
-      </span>
       {showBorrowButton && (
         <button
           type="button"

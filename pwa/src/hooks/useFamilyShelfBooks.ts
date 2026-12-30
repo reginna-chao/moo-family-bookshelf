@@ -3,6 +3,10 @@ import { BoolFlag } from "@/api/client";
 import type { BookEntry } from "@/api/client";
 import { MemberBooks } from "@/hooks/useFamilyData";
 import {
+  mergeBookCopies,
+  type MergedBook,
+} from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
+import {
   countHidden,
   countFavorites,
 } from "moo-family-bookshelf-shared/familyShelf/prefRefs";
@@ -12,7 +16,8 @@ import {
   type BorrowMark,
 } from "moo-family-bookshelf-shared/borrow/marks";
 
-export interface BookWithMember extends BookEntry {
+/** One member's copy of a shared book, before the copies are merged. */
+interface FamilyBookCopy extends BookEntry {
   memberName: string;
   ownerId: string;
   isUpdated: BoolFlag;
@@ -21,6 +26,9 @@ export interface BookWithMember extends BookEntry {
   /** The series name, so a search finds volumes whose title lacks it. */
   searchAlias?: string;
 }
+
+/** One card of the family shelf: a book and every listed member who shares it. */
+export type BookWithMember = MergedBook<FamilyBookCopy>;
 
 /** Sentinel filter value for the cross-everyone hidden-books view. */
 export const HIDDEN_FILTER_VALUE = "__hidden__";
@@ -33,12 +41,12 @@ export const BORROWED_FILTER_VALUE = "__borrowed__";
 
 export type MemberFilterValue = "all" | "all-except-self" | string;
 
-function toBookWithMember(
+function toBookCopies(
   member: MemberBooks,
   updatedBookIds: Set<string>,
   borrowMarks: ReadonlyMap<string, BorrowMark>,
   userId: string,
-): BookWithMember[] {
+): FamilyBookCopy[] {
   const name = member.displayName || member.userId.slice(0, 8);
   return member.books.map((b) => ({
     ...b,
@@ -46,7 +54,8 @@ function toBookWithMember(
     ownerId: member.userId,
     isUpdated: updatedBookIds.has(b.bookId) ? BoolFlag.TRUE : BoolFlag.FALSE,
     borrowMark: markForBook(borrowMarks, member.userId, b.bookId, userId),
-    ...(b.seriesTitle !== undefined && { searchAlias: b.seriesTitle }),
+    // Always set, so a `searchAlias` the server sent never survives the spread.
+    searchAlias: b.seriesTitle,
   }));
 }
 
@@ -84,28 +93,33 @@ export interface UseFamilyShelfBooksParams {
 }
 
 export interface UseFamilyShelfBooksResult {
-  /** Books after member-filter and hidden/favorite/borrowed-view filter (pre category/search). */
+  /** Books after member-filter and hidden/favorite/borrowed-view filter (pre category/search),
+   *  the copies of one book merged into one entry. */
   memberFilteredBooks: BookWithMember[];
-  /** Total shared cards across all members (filter-independent). */
+  /** Shared copies across all members, NOT merged (filter-independent): only for "is there any". */
   totalBooks: number;
-  /** Count of currently-hidden shared cards (orphan refs excluded). */
+  /** Count of shared books with a hidden copy (orphan refs excluded). */
   hiddenCount: number;
-  /** Count of currently-favorited shared cards (orphan refs excluded). */
+  /** Count of shared books with a favorited copy (orphan refs excluded). */
   favoriteCount: number;
-  /** Count of shared cards carrying a borrow mark (hidden ones included). */
+  /** Count of shared books carrying a borrow mark (hidden ones included). */
   borrowedCount: number;
 }
 
-/** Apply the active view's pre-category/search filter to the flattened books. */
+/** Apply the active view's pre-category/search filter to the members' copies, before merging. */
 function applyViewFilter(
-  books: BookWithMember[],
+  books: FamilyBookCopy[],
   filterMember: MemberFilterValue,
   isHidden: (ownerId: string, bookId: string) => boolean,
   isFavorite: (ownerId: string, bookId: string) => boolean,
-): BookWithMember[] {
+): FamilyBookCopy[] {
   // Favorite / borrowed views span all members and are INDEPENDENT of hidden status.
   if (filterMember === FAVORITE_FILTER_VALUE) {
-    return books.filter((b) => isFavorite(b.ownerId, b.bookId));
+    // One favorited copy brings in every copy: the card lists all its owners.
+    const favoriteIds = new Set(
+      books.filter((b) => isFavorite(b.ownerId, b.bookId)).map((b) => b.bookId),
+    );
+    return books.filter((b) => favoriteIds.has(b.bookId));
   }
   if (filterMember === BORROWED_FILTER_VALUE) {
     return books.filter((b) => b.borrowMark !== undefined);
@@ -121,8 +135,9 @@ function applyViewFilter(
  * Family-shelf hidden / favorite / borrowed counts + the
  * member/hidden/favorite/borrowed filter pipeline stage.
  *
- * The view filter is applied FIRST, before category/search/sort/load-more
- * downstream. Counts are member/search-filter-independent.
+ * The view filter is applied FIRST, then the copies left are merged into one
+ * book per `bookId`, before category/search/sort/load-more downstream. Counts
+ * are member/search-filter-independent.
  */
 export function useFamilyShelfBooks({
   members,
@@ -156,10 +171,12 @@ export function useFamilyShelfBooks({
   const memberFilteredBooks = useMemo(() => {
     const selected = selectMembers(members, filterMember, userId);
     const all = selected.flatMap((m) =>
-      toBookWithMember(m, updatedBookIds, borrowMarks, userId),
+      toBookCopies(m, updatedBookIds, borrowMarks, userId),
     );
-    // View filter is applied FIRST, before category/search/sort/load-more.
-    return applyViewFilter(all, filterMember, isHidden, isFavorite);
+    // View filter is applied FIRST, before merging and category/search/sort/load-more.
+    return mergeBookCopies(
+      applyViewFilter(all, filterMember, isHidden, isFavorite),
+    );
   }, [
     members,
     filterMember,

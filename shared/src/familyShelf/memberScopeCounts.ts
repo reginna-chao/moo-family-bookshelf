@@ -2,31 +2,28 @@ import { familyPrefRef, type FamilyShelfMemberBooks } from "./prefRefs";
 
 /**
  * How many books each member-filter scope will show once picked — before any
- * category / search narrowing. Hidden books are EXCLUDED, matching the family
- * shelf's own view filter (a card is hidden iff
- * `hiddenRefs.has(familyPrefRef(ownerId, bookId))`).
+ * category / search narrowing. Each book counts once however many members share
+ * it, as the shelf merges its copies into one card (`mergeCopies.ts`). Hidden
+ * copies are EXCLUDED, matching the family shelf's own view filter (a copy is
+ * hidden iff `hiddenRefs.has(familyPrefRef(ownerId, bookId))`).
  */
 export interface MemberScopeCounts {
-  /** Visible cards across every member (the "all" scope). */
+  /** Visible books across every member (the "all" scope). */
   all: number;
-  /** Visible cards across every member except the viewer ("all-except-self"). */
+  /** Visible books across every member except the viewer ("all-except-self"). */
   allExceptSelf: number;
-  /** Visible cards per member userId (viewer included); a missing id means 0. */
+  /** Visible books per member userId (viewer included); a missing id means 0. */
   byMember: ReadonlyMap<string, number>;
 }
 
-/** Count one member's cards that are not hidden. */
-function countVisibleCards(
+/** The ids of one member's books that are not hidden. */
+function visibleBookIds(
   member: FamilyShelfMemberBooks,
   hiddenRefs: ReadonlySet<string>,
-): number {
-  let visible = 0;
-  for (const book of member.books) {
-    if (!hiddenRefs.has(familyPrefRef(member.userId, book.bookId))) {
-      visible += 1;
-    }
-  }
-  return visible;
+): string[] {
+  return member.books
+    .map((book) => book.bookId)
+    .filter((bookId) => !hiddenRefs.has(familyPrefRef(member.userId, bookId)));
 }
 
 /**
@@ -39,16 +36,21 @@ export function countVisibleByMemberScope(
   viewerId: string,
   hiddenRefs: ReadonlySet<string>,
 ): MemberScopeCounts {
-  const byMember = new Map<string, number>();
-  let all = 0;
-  let allExceptSelf = 0;
+  const all = new Set<string>();
+  const allExceptSelf = new Set<string>();
+  const idsByMember = new Map<string, Set<string>>();
   for (const member of members) {
-    const visible = countVisibleCards(member, hiddenRefs);
-    byMember.set(member.userId, (byMember.get(member.userId) ?? 0) + visible);
-    all += visible;
-    if (member.userId !== viewerId) {
-      allExceptSelf += visible;
+    const own = idsByMember.get(member.userId) ?? new Set<string>();
+    idsByMember.set(member.userId, own);
+    for (const bookId of visibleBookIds(member, hiddenRefs)) {
+      own.add(bookId);
+      all.add(bookId);
+      if (member.userId !== viewerId) allExceptSelf.add(bookId);
     }
   }
-  return { all, allExceptSelf, byMember };
+  return {
+    all: all.size,
+    allExceptSelf: allExceptSelf.size,
+    byMember: new Map([...idsByMember].map(([id, ids]) => [id, ids.size])),
+  };
 }
