@@ -253,6 +253,7 @@ Two-layer data architecture:
    - Changes require explicit "save" action before syncing to server.
 
 2. **Family group** (`family:{family_id}`) — list of member user IDs.
+   - At most 2 members (`maxMembers`, set on create in `worker/src/routes/family.ts`; a further join answers `FAMILY_FULL`). Test fixtures with three members do not mean more are supported.
    - Family bookshelf is a dynamic aggregation query, not stored independently.
    - Reverse lookup: `member:{user_id}` → `family_id`.
 

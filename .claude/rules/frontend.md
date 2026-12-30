@@ -191,6 +191,7 @@ The Dialog sits in a closed Shadow Root on the Readmoo page, which is NOT a secu
 - Max 3 levels of nesting. Use early return.
 - No nested ternary operators.
 - No `any` type. Use `unknown` + type guards when needed.
+- A function that processes server data during render or in `useMemo` never throws, whatever a self-hosted server returns: the client always sets derived fields itself (a same-named field from the server is overwritten, never kept), and a list of unbounded length is never spread into function arguments (`Math.max(...list)`).
 - Node helper-script dirs (e.g. `extension/scripts/`) must be covered by a tsconfig project wired into `pnpm typecheck` (see `extension/tsconfig.scripts.json`). When adding a script dir, wire it in — a script with zero static checking in CI is a defect.
 
 ### State Management
