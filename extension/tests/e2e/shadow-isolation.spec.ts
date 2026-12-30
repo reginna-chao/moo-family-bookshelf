@@ -83,7 +83,11 @@ const SYNC_CODE_INPUT = "input[placeholder='輸入家庭同步碼']";
 const PIN_INPUT = "input[aria-label='PIN 碼輸入']";
 const QR_IMAGE = "img";
 const START_BUTTON = { selector: "button", text: "開始使用" };
-const CREATE_BUTTON = { selector: "button", text: "建立家庭公開書櫃" };
+const START_BUTTON_ENABLED = { ...START_BUTTON, selector: "button:enabled" };
+const CONSENT_CHECKBOX = {
+  selector: ".moo-onboarding-view__consent input[type='checkbox']",
+};
+const CREATE_BUTTON = { selector: "button", text: "建立家庭書櫃" };
 const PIN_METHOD_BUTTON = { selector: "button", text: "PIN 碼" };
 /** 登入驗證's current-method line once the PIN is saved (it reads 不設定驗證 before). */
 const PIN_SAVED = { selector: ".moo-verify__current", text: "PIN 碼" };
@@ -91,9 +95,9 @@ const PIN_CONFIRM_LABEL = "再次輸入 PIN 碼確認";
 const CANCEL_BUTTON = { selector: "button", text: "取消" };
 const BACK_BUTTON = { selector: "button", text: "返回" };
 const VERIFY_HEADING = { selector: "h2", text: "需要驗證" };
-const CREATED_HEADING = { selector: "h2", text: "家庭公開書櫃已建立" };
-/** Occurs on the page only in that heading (IdleView's 建立家庭公開書櫃 lacks the 已). */
-const CREATED_HEADING_PREFIX = "家庭公開書櫃已";
+const CREATED_HEADING = { selector: "h2", text: "家庭書櫃已建立" };
+/** Occurs on the page only in that heading (IdleView's 建立家庭書櫃 lacks the 已). */
+const CREATED_HEADING_PREFIX = "家庭書櫃已";
 const LEAVE_BUTTON = { selector: "button", text: "離開家庭" };
 const LEAVE_CONFIRM_PROMPT = { selector: "div", text: "確定要離開嗎？" };
 const MEMBERS_LOADING = { selector: ".moo-settings__members-loading" };
@@ -163,10 +167,17 @@ async function secureFrameWith(
   );
 }
 
+/** Tick the welcome screen's consent checkbox, then press the start button it enables. */
+async function consentAndStart(driver: ClosedShadowDriver): Promise<void> {
+  await driver.waitFor(START_BUTTON, 30_000);
+  await driver.click(CONSENT_CHECKBOX);
+  await driver.waitFor(START_BUTTON_ENABLED);
+  await driver.click(START_BUTTON);
+}
+
 /** Onboarding up to the Idle view (create / join), where the join field's frame is mounted. */
 async function reachIdleView(driver: ClosedShadowDriver): Promise<void> {
-  await driver.waitFor(START_BUTTON, 30_000);
-  await driver.click(START_BUTTON);
+  await consentAndStart(driver);
   await driver.waitFor(CREATE_BUTTON, 30_000);
 }
 
@@ -742,8 +753,7 @@ test.describe("Dialog shadow root isolation (real closed dist/)", () => {
       email,
     );
     driver = await createClosedShadowDriver(page, HOST_ID);
-    await driver.waitFor(START_BUTTON, 30_000);
-    await driver.click(START_BUTTON);
+    await consentAndStart(driver);
     await driver.waitFor(VERIFY_HEADING, 30_000);
 
     const frame = await secureFrameWith(page, PIN_INPUT);

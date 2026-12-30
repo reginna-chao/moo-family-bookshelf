@@ -1,6 +1,6 @@
 # CORS 與 Preflight Cache 設計決策
 
-> **Status**：Active｜**最後更新**：2026-05-19｜**對應 Roadmap**：[project-plan.md Phase 7 Wave H](./project-plan.md#wave-h--基礎設施驗證cors--options)
+> **Status**：Active｜**最後更新**：2026-12-30｜**對應 Roadmap**：[project-plan.md Phase 7 Wave H](./project-plan.md#wave-h--基礎設施驗證cors--options)
 
 ---
 
@@ -27,7 +27,7 @@ MooFamily Bookshelf 的 Cloudflare Worker（Hono）需要同時服務多種跨�
 
 ## Decision
 
-[worker/src/index.ts:68-78](../worker/src/index.ts#L68-L78) 套用 Hono `cors` middleware：
+[worker/src/index.ts](../worker/src/index.ts) 套用 Hono `cors` middleware：
 
 ```ts
 app.use("*", async (c, next) => {
@@ -35,16 +35,17 @@ app.use("*", async (c, next) => {
   const middleware = cors({
     origin: (origin) => (isAllowedOrigin(origin, devMode) ? origin : ""),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"],
+    allowHeaders: ["Content-Type", "Authorization", ACCESS_CODE_HEADER], // "X-Shelf-Code"
     maxAge: 86400,
   });
   return middleware(c, next);
 });
 ```
 
-- **動態 origin 驗證**：[`isAllowedOrigin`](../worker/src/index.ts#L21-L52)（精確比對 + 子網域正則 + dev gate）
+- **動態 origin 驗證**：[`isAllowedOrigin`](../worker/src/index.ts)（精確比對 + 子網域正則 + dev gate）
 - **允許方法**：全部 HTTP 方法 + OPTIONS
-- **允許 header**：`Content-Type` + `Authorization`（其他 header 一律不准）
+- **允許 header**：`Content-Type`、`Authorization`、`X-Shelf-Code`（其他 header 一律不准）
+  - `X-Shelf-Code` 帶公開書單的密碼（常數 `ACCESS_CODE_HEADER`，在 `shared/src/publicShelf/accessCode.ts`），只有 PWA 的公開書單頁會送。密碼放在 header，是因為放在網址會留在瀏覽紀錄與日誌（見 [architecture.md](./architecture.md) →〈公開書單密碼〉）
 - **`maxAge`**：86400 秒（24 小時）
 
 ---
@@ -111,6 +112,8 @@ X-Frame-Options: DENY
 ```
 
 > 以上實測使用舊站 `https://read.readmoo.com` 作為 Origin。讀墨書櫃已搬到新站 `https://next.readmoo.com`（路徑前綴 `/read`），兩個網域都在 allowlist 內，把上面的 `Origin` 換成 `https://next.readmoo.com` 會得到相同結構的回應（`Access-Control-Allow-Origin` 回填該 Origin）。
+>
+> 上面是 2026-05-19 當時的輸出。加入 `X-Shelf-Code` 之後，`Access-Control-Allow-Headers` 會多這一項。
 
 關鍵點：
 
@@ -166,7 +169,8 @@ X-Frame-Options: DENY
 1. **不要降低 `maxAge`**
    - 沒有任何理由比 24h 短
    - 即使 spec 允許更高值，目前的 86400 已對齊 Firefox 上限；再高無實質效益但也無害
-2. **不要新增 / 改動 `allowHeaders`**
+2. **不要隨意新增 / 改動 `allowHeaders`**
+   - 不要移除 `X-Shelf-Code`：瀏覽器的 preflight 會擋下帶密碼的請求，所有設了密碼的公開書單在 PWA 都會打不開
    - 加 custom header（例如 `X-Client-Version`）會破壞既有 preflight cache key，使所有 client 重新觸發 preflight
    - 若真的需要新 header，應一次新增完所有預期的 header，避免分批改動造成 cache invalidation 漣漪
 3. **不要把 `Authorization` 換成 custom header**
@@ -185,8 +189,8 @@ X-Frame-Options: DENY
 
 | 檔案                                                                                          | 用途                                 |
 | --------------------------------------------------------------------------------------------- | ------------------------------------ |
-| [worker/src/index.ts:21-52](../worker/src/index.ts#L21-L52)                                   | `isAllowedOrigin` — origin allowlist |
-| [worker/src/index.ts:68-78](../worker/src/index.ts#L68-L78)                                   | CORS middleware 套用                 |
+| [worker/src/index.ts](../worker/src/index.ts)                                                 | `isAllowedOrigin` — origin allowlist |
+| [worker/src/index.ts](../worker/src/index.ts)                                                 | CORS middleware 套用                 |
 | [worker/tests/unit/securityHardening.test.ts](../worker/tests/unit/securityHardening.test.ts) | CORS 迴歸測試                        |
 | [docs/project-plan.md](./project-plan.md)                                                     | Phase 7 Wave H 對應條目              |
 
@@ -197,3 +201,4 @@ X-Frame-Options: DENY
 | 日期       | 變更                                                           |
 | ---------- | -------------------------------------------------------------- |
 | 2026-05-19 | 初版。Phase 7 Wave H production preflight 觀察 + curl 驗證完成 |
+| 2026-12-30 | `allowHeaders` 加入 `X-Shelf-Code`，用來帶公開書單的密碼       |

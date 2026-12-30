@@ -35,7 +35,7 @@ async function goThroughOnboarding(
 
   const dialog = page.locator("#moo-family-bookshelf-dialog");
   await dialog
-    .locator("button", { hasText: "建立家庭公開書櫃" })
+    .locator("button", { hasText: "建立家庭書櫃" })
     .waitFor({ state: "visible", timeout: 15_000 });
   await clickCreateFamily(page);
 

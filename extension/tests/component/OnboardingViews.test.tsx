@@ -17,6 +17,7 @@ import {
   TRUSTED_CODE,
   TRUSTED_ENDPOINT,
 } from "../helpers/syncCodeHostFixtures";
+import { consentCheckbox } from "./helpers/consent";
 
 /**
  * Only `decodeSyncCode` is stubbed — CreatedView's rendering of a generated code
@@ -78,20 +79,45 @@ describe("WelcomeView", () => {
     ).toBeInTheDocument();
   });
 
-  it("calls onStart when button is clicked", () => {
-    const onStart = vi.fn();
-    render(<WelcomeView onStart={onStart} />);
+  describe.each([
+    { who: "a new user", hasUsedBefore: false, label: "開始使用" },
+    { who: "a returning user", hasUsedBefore: true, label: "繼續使用" },
+  ])("for $who", ({ hasUsedBefore, label }) => {
+    const renderWelcome = () => {
+      const onStart = vi.fn();
+      render(<WelcomeView onStart={onStart} hasUsedBefore={hasUsedBefore} />);
+      return { onStart, start: screen.getByRole("button", { name: label }) };
+    };
 
-    fireEvent.click(screen.getByText("開始使用"));
-    expect(onStart).toHaveBeenCalledOnce();
-  });
+    it("starts only while the consent box is ticked", () => {
+      const { onStart, start } = renderWelcome();
+      expect(consentCheckbox()).not.toBeChecked();
+      expect(start).toBeDisabled();
+      fireEvent.click(start);
+      expect(onStart).not.toHaveBeenCalled();
 
-  it("renders privacy notice", () => {
-    render(<WelcomeView onStart={() => {}} />);
+      fireEvent.click(consentCheckbox());
+      expect(start).toBeEnabled();
+      fireEvent.click(consentCheckbox());
+      expect(start).toBeDisabled();
 
-    expect(
-      screen.getByText(/我們僅讀取你的帳號信箱用於生成匿名識別碼/),
-    ).toBeInTheDocument();
+      fireEvent.click(consentCheckbox());
+      fireEvent.click(start);
+      expect(onStart).toHaveBeenCalledOnce();
+    });
+
+    it("renders privacy notice", () => {
+      renderWelcome();
+
+      expect(
+        screen.getAllByRole("listitem").map((fact) => fact.textContent),
+      ).toEqual([
+        "會讀取你讀墨帳號的 Email、顯示名稱和書櫃裡的書單。你的 Email 會先在瀏覽器中轉換為識別碼，再進行傳送。",
+        "你的顯示名稱和書單會存到伺服器，還沒開放的書也包含在內。家人看得到你的顯示名稱和你開放的書。",
+        "讀取書單的時機：第一次設定時、你按同步時，以及打開個人書櫃時（預設每天最多自動一次，可以在設定裡改或關掉）。",
+        "這是第三方工具，不是讀墨官方提供的。",
+      ]);
+    });
   });
 
   it("renders '繼續使用' button when hasUsedBefore is true", () => {
@@ -137,14 +163,6 @@ describe("WelcomeView", () => {
       screen.getByText("一鍵開始，自動同步你的讀墨帳號與書單。"),
     ).toBeInTheDocument();
   });
-
-  it("calls onStart when '繼續使用' button is clicked", () => {
-    const onStart = vi.fn();
-    render(<WelcomeView onStart={onStart} hasUsedBefore={true} />);
-
-    fireEvent.click(screen.getByText("繼續使用"));
-    expect(onStart).toHaveBeenCalledOnce();
-  });
 });
 
 describe("CreatedView", () => {
@@ -164,13 +182,17 @@ describe("CreatedView", () => {
   it("renders heading", () => {
     render(<CreatedView {...defaultProps} />);
 
-    expect(screen.getByText("家庭公開書櫃已建立")).toBeInTheDocument();
+    expect(screen.getByText("家庭書櫃已建立")).toBeInTheDocument();
   });
 
   it("renders description about sharing sync code", () => {
     render(<CreatedView {...defaultProps} />);
 
-    expect(screen.getByText(/將以下同步碼分享給家人/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "將以下同步碼分享給家人，他們可以用此代碼加入你的家庭書櫃。",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows copy button with default text", () => {
@@ -390,14 +412,14 @@ describe("IdleView", () => {
     render(<IdleView {...defaultProps} />);
 
     expect(screen.getByText("歡迎使用家庭書櫃")).toBeInTheDocument();
-    expect(screen.getByText(/建立或加入家庭公開書櫃/)).toBeInTheDocument();
+    expect(screen.getByText(/建立或加入家庭書櫃/)).toBeInTheDocument();
   });
 
   it("renders create button", () => {
     render(<IdleView {...defaultProps} />);
 
     expect(
-      screen.getByRole("button", { name: "建立家庭公開書櫃" }),
+      screen.getByRole("button", { name: "建立家庭書櫃" }),
     ).toBeInTheDocument();
   });
 
@@ -405,7 +427,7 @@ describe("IdleView", () => {
     const onCreate = vi.fn();
     render(<IdleView {...defaultProps} onCreate={onCreate} />);
 
-    fireEvent.click(screen.getByText("建立家庭公開書櫃"));
+    fireEvent.click(screen.getByText("建立家庭書櫃"));
     expect(onCreate).toHaveBeenCalledOnce();
   });
 
@@ -414,24 +436,20 @@ describe("IdleView", () => {
 
     expect(screen.getByPlaceholderText("輸入家庭同步碼")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "加入家庭公開書櫃" }),
+      screen.getByRole("button", { name: "加入家庭書櫃" }),
     ).toBeInTheDocument();
   });
 
   it("join button is disabled when sync code input is empty", () => {
     render(<IdleView {...defaultProps} syncCodeInput="" />);
 
-    expect(
-      screen.getByRole("button", { name: "加入家庭公開書櫃" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "加入家庭書櫃" })).toBeDisabled();
   });
 
   it("join button is enabled when sync code input has text", () => {
     render(<IdleView {...defaultProps} syncCodeInput="moo-test-code" />);
 
-    expect(
-      screen.getByRole("button", { name: "加入家庭公開書櫃" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "加入家庭書櫃" })).toBeEnabled();
   });
 
   it("calls onJoin when join button clicked", () => {
@@ -444,7 +462,7 @@ describe("IdleView", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("加入家庭公開書櫃"));
+    fireEvent.click(screen.getByText("加入家庭書櫃"));
     expect(onJoin).toHaveBeenCalledOnce();
   });
 
@@ -463,9 +481,7 @@ describe("IdleView", () => {
   it("disables create button when isProcessing is true", () => {
     render(<IdleView {...defaultProps} isProcessing={true} />);
 
-    expect(
-      screen.getByRole("button", { name: "建立家庭公開書櫃" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "建立家庭書櫃" })).toBeDisabled();
   });
 
   it("disables join button when isProcessing is true", () => {
@@ -477,9 +493,7 @@ describe("IdleView", () => {
       />,
     );
 
-    expect(
-      screen.getByRole("button", { name: "加入家庭公開書櫃" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "加入家庭書櫃" })).toBeDisabled();
   });
 
   it("disables input when isProcessing is true", () => {
@@ -618,7 +632,7 @@ describe("IdleView", () => {
       );
 
       const joinBtn = screen.getByRole("button", {
-        name: "加入家庭公開書櫃",
+        name: "加入家庭書櫃",
       });
       expect(joinBtn).toBeEnabled();
       fireEvent.click(joinBtn);
@@ -756,7 +770,7 @@ describe("IdleView", () => {
       typeCode(SPOOFED_CODE);
       expectNoNote();
 
-      fireEvent.click(screen.getByRole("button", { name: "加入家庭公開書櫃" }));
+      fireEvent.click(screen.getByRole("button", { name: "加入家庭書櫃" }));
 
       expectWarning();
       // Advisory, not a block — pressing join still calls through.

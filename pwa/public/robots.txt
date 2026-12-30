@@ -1,0 +1,5 @@
+# Every page is noindex: the meta tag in index.html and the X-Robots-Tag header in _headers.
+# Do not change this to Disallow. A crawler that may not fetch a page never sees its noindex,
+# so a public shelf link found elsewhere could still be listed in search results.
+User-agent: *
+Allow: /

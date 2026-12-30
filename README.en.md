@@ -13,7 +13,7 @@ Easily browse books shared by family members on your Readmoo family account.
 - **You decide what to share** — All books are private by default and you share them one by one; you can also turn on "new-book default sharing" in the settings, after which books not yet in your personal shelf (e.g. new purchases, or books moved back from the archive) are shared with your family automatically when you sync
 - **Data security** — All data is transmitted over TLS and protected by auth tokens for access control
 - **Settings persist across families** — Leaving or switching families won't reset your sharing preferences
-- **Public shelf links** — Turn your shared books into book lists and share each with friends outside the family by link; up to 5 lists, each showing all shared books or your own picks, with its own expiry, and a link you can reset or close any time
+- **Public shelf links** — Turn your shared books into book lists and share each with friends outside the family by link; up to 5 lists, each showing all shared books or your own picks, with its own expiry, an optional password, and a link you can reset or close any time
 - **Login protection** — Guard your account with a PIN, a pattern lock or a one-time code, checked when you join or rejoin on a new device
 - **Self-hosted backend** — Keep the data in your own Cloudflare account; the sync code carries the server address so family members land on the same server
 - **Your own view** — Mark favourites or hide books in the family bookshelf; it only changes what you see, and your family isn't told
@@ -67,7 +67,7 @@ Mobile users can browse the family bookshelf via the mobile web app (we recommen
 ## Privacy
 
 - **Secure access** — All data is transmitted over TLS and protected by auth tokens
-- **No personal data collected** — No accounts, no email, no user tracking
+- **Only the data it needs** — No accounts, no email, no user tracking. The server stores your display name, book list and settings
 - **Instant isolation on leave** — After leaving a family, other members can no longer see your books
 
 See the full privacy policy at the [Privacy Policy page](https://reginna-chao.github.io/moo-family-bookshelf/privacy-policy.html).

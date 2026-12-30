@@ -1,41 +1,26 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Search, BookX, AlertCircle } from "lucide-react";
-import { ApiClient } from "@/api/client";
-import type { BookEntry, PublicShelfData } from "@/api/client";
-import { DEFAULT_API_ENDPOINT } from "@/constants";
-import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
+import { PublicShelfBookCard } from "@/components/PublicShelfBookCard";
+import { PublicShelfCodeForm } from "@/components/PublicShelfCodeForm";
+import { usePublicShelf } from "@/hooks/usePublicShelf";
 
 interface PublicShelfPageProps {
   shareToken: string;
 }
 
-type LoadState = "loading" | "loaded" | "not-found" | "invalid" | "error";
-
 export function PublicShelfPage({ shareToken }: PublicShelfPageProps) {
-  const [state, setState] = useState<LoadState>("loading");
-  const [data, setData] = useState<PublicShelfData | null>(null);
+  const {
+    state,
+    data,
+    isProtected,
+    codeError,
+    submitting,
+    reload,
+    submitCode,
+  } = usePublicShelf(shareToken);
   const [searchTerm, setSearchTerm] = useState("");
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [debouncedTerm, setDebouncedTerm] = useState("");
-
-  const load = useCallback(async () => {
-    setState("loading");
-    try {
-      const client = new ApiClient(DEFAULT_API_ENDPOINT);
-      const result = await client.getPublicShelf(shareToken);
-      setData(result);
-      setState("loaded");
-    } catch (e) {
-      const status = (e as Error & { status?: number }).status;
-      if (status === 404) setState("not-found");
-      else if (status === 400) setState("invalid");
-      else setState("error");
-    }
-  }, [shareToken]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   useEffect(() => {
     clearTimeout(debounceRef.current);
@@ -63,7 +48,15 @@ export function PublicShelfPage({ shareToken }: PublicShelfPageProps) {
       <ErrorView
         icon={<AlertCircle size={48} className="text-gray-300" />}
         message="載入失敗，請稍後再試"
-        onRetry={load}
+        onRetry={reload}
+      />
+    );
+  if (state === "code")
+    return (
+      <PublicShelfCodeForm
+        error={codeError}
+        submitting={submitting}
+        onSubmit={(code) => void submitCode(code)}
       />
     );
   if (!data) return null;
@@ -80,7 +73,9 @@ export function PublicShelfPage({ shareToken }: PublicShelfPageProps) {
   return (
     <div className="max-w-3xl mx-auto min-h-screen px-4 py-6">
       <p className="text-xs text-gray-400 mb-2">
-        此為對外公開書櫃，無須登入即可瀏覽
+        {isProtected
+          ? "這份書單要輸入密碼才看得到"
+          : "此為對外公開書櫃，無須登入即可瀏覽"}
       </p>
       <h1 className="text-xl font-bold text-gray-800 mb-4">{data.title}</h1>
 
@@ -112,7 +107,7 @@ export function PublicShelfPage({ shareToken }: PublicShelfPageProps) {
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
         {filtered.map((book) => (
-          <BookCard key={book.bookId} book={book} />
+          <PublicShelfBookCard key={book.bookId} book={book} />
         ))}
       </div>
 
@@ -122,47 +117,6 @@ export function PublicShelfPage({ shareToken }: PublicShelfPageProps) {
         </p>
       )}
     </div>
-  );
-}
-
-function BookCard({ book }: { book: BookEntry }) {
-  const [imgError, setImgError] = useState(false);
-  // Someone else's server data on a no-login page: drop off-whitelist covers, and omit the `<img>`
-  // (not src="") so no request is issued and the title placeholder shows at once.
-  const coverUrl = safeCoverUrl(book.coverUrl);
-  const showCover = coverUrl !== "" && !imgError;
-
-  return (
-    <a
-      href={`https://readmoo.com/book/${book.bookId}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="block rounded-lg border border-gray-100 overflow-hidden hover:shadow-md transition-shadow bg-white"
-    >
-      <div className="aspect-[3/4] bg-gray-100 relative">
-        {showCover ? (
-          <img
-            src={coverUrl}
-            alt={book.title}
-            loading="lazy"
-            className="w-full h-full object-cover"
-            onError={() => setImgError(true)}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center p-2 bg-gray-50">
-            <span className="text-xs text-gray-400 text-center line-clamp-3">
-              {book.title}
-            </span>
-          </div>
-        )}
-      </div>
-      <div className="p-2">
-        <p className="text-sm font-medium text-gray-800 line-clamp-2 leading-tight">
-          {book.title}
-        </p>
-        <p className="text-xs text-gray-500 mt-0.5 truncate">{book.author}</p>
-      </div>
-    </a>
   );
 }
 

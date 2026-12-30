@@ -1,5 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
+import { ACCESS_CODE_HEADER } from "moo-family-bookshelf-shared/publicShelf/accessCode";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { routePath } from "hono/route";
@@ -81,6 +82,7 @@ app.use("*", async (c, next) => {
     "max-age=31536000; includeSubDomains",
   );
   c.res.headers.set("X-XSS-Protection", "0");
+  c.res.headers.set("X-Robots-Tag", "noindex");
 });
 
 // CORS with dynamic origin validation
@@ -89,7 +91,7 @@ app.use("*", async (c, next) => {
   const middleware = cors({
     origin: (origin) => (isAllowedOrigin(origin, devMode) ? origin : ""),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"],
+    allowHeaders: ["Content-Type", "Authorization", ACCESS_CODE_HEADER],
     maxAge: 86400,
   });
   return middleware(c, next);

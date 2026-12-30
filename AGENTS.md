@@ -35,7 +35,7 @@ moo-family-bookshelf/
 │   │   ├── icons/              # Inline brand SVG paths
 │   │   ├── invite/             # Invite message templates
 │   │   ├── personal/           # Personal-shelf save strategy (PUT vs PATCH) + full-PUT conflict rebase + series fields dropped from an over-cap PUT + save-error copy
-│   │   ├── publicShelf/        # Public-shelf local-vs-server divergence rule + shelf-list rules (visible books / hidden picks / expiry / order / picks to save / server limit) + one shelf's unanswered edits and which failures certainly stored nothing + the edit hook's return type + the one queue all shelf writes go through
+│   │   ├── publicShelf/        # Public-shelf local-vs-server divergence rule + shelf-list rules (visible books / hidden picks / expiry / order / picks to save / server limit) + one shelf's unanswered edits and which failures certainly stored nothing + the edit hook's return type + the one queue all shelf writes go through + the access code (format, input tidying, copied text, header name)
 │   │   ├── recovery/           # Forgot-secret hint copy (question / link label / self-hosted fallback)
 │   │   ├── safeUrl/            # Readmoo cover / book URL render-time filters (return `String(url)`)
 │   │   ├── storePage/          # Store-page chip index (build / parse / lookup) + chip copy (#313)
@@ -369,7 +369,7 @@ This table is compared against the routes the Worker actually registers by `work
 - **Save to sync**: changes only upload after explicit save action.
 - **Unbind isolation**: leaving a family immediately removes user from member list; other members can no longer see their books.
 - **Settings persist**: personal sharing preferences survive family unbind/rebind.
-- **No PII collection**: no accounts, no email, no tracking.
+- **Minimal data**: no accounts, no email, no tracking. The display name (pre-filled from Readmoo, editable) is stored and shown to family members, so public copy must not claim "no personal data".
 - Never commit secrets, API keys, or `.dev.vars` / `.env` files.
 - Content Script only reads publicly visible book information from the Readmoo page; never touch account credentials.
 

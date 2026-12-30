@@ -3932,6 +3932,56 @@
   flex-shrink: 0;
 }
 
+/* Access code: the create screen's checkbox, the edit screen's switch and the code itself. */
+.moo-public-share__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.moo-public-share__check input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--moo-primary);
+}
+
+.moo-public-share__switch {
+  width: fit-content;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.moo-public-share__code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.moo-public-share__code {
+  position: relative;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Read out by screen readers only; its parent must be positioned. */
+.moo-public-share__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .moo-public-share__source {
   display: flex;
   flex-direction: column;
@@ -4544,7 +4594,42 @@
   font-family: monospace;
 }
 
-/* Fine-print footer note (Welcome / Idle). Idle adds line-height 1.6 via --lh. */
+/* WelcomeView consent: what is read and stored, then the checkbox the start button waits for. */
+.moo-onboarding-view__facts {
+  margin: 0 0 16px;
+  padding: 12px 12px 12px 30px;
+  list-style: disc;
+  background: var(--moo-surface-subtle);
+  border: 1px solid var(--moo-border);
+  border-radius: var(--moo-global-border-radius);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--moo-text-strong);
+}
+
+.moo-onboarding-view__facts li + li {
+  margin-top: 6px;
+}
+
+.moo-onboarding-view__consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.moo-onboarding-view__consent input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--moo-primary);
+}
+
+/* Fine-print footer note (Idle), with line-height 1.6 via --lh. */
 .moo-onboarding-view__note {
   color: var(--moo-text-faint);
   font-size: 12px;

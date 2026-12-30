@@ -9,7 +9,7 @@ import {
   type WriteShelf,
 } from "moo-family-bookshelf-shared/publicShelf/listWrites";
 import { isDefiniteRefusal } from "moo-family-bookshelf-shared/publicShelf/pendingEdits";
-import { ApiClient, ApiError, type PublicShelf } from "@/api/client";
+import { ApiClient, ApiError, BoolFlag, type PublicShelf } from "@/api/client";
 
 /**
  * The four public-shelf writes (`shared/src/publicShelf/listWrites.ts`) with the real `ApiClient`
@@ -166,6 +166,38 @@ describe("publicShelfWrites", () => {
         },
       ]);
     });
+  });
+
+  /** A creation that asked for an access code, answered with `shelf`. */
+  async function createWith(accessCodeEnabled: BoolFlag, shelf: object) {
+    vi.stubGlobal("fetch", async () => Response.json({ data: { shelf } }));
+    const inTurn: WriteShelf = (_shelfId, send) => send();
+    const client = new ApiClient(SERVER_A);
+    return publicShelfWrites(client, USER_ID, inTurn, new Set())
+      .create({ title: "新的", expiresDays: 30, accessCodeEnabled })
+      .catch((e: unknown) => e);
+  }
+
+  // The shelf exists by then, so it must not count as a refusal either.
+  it.each([
+    { name: "no code", shelf: SHELF },
+    { name: "a code nobody can read", shelf: { ...SHELF, accessCode: "oops" } },
+  ])(
+    "never reports a creation that asked for a code and got $name as done",
+    async ({ shelf }) => {
+      const error = await createWith(BoolFlag.TRUE, shelf);
+
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ code: "ACCESS_CODE_NOT_SET" });
+      expect(isDefiniteRefusal(error)).toBe(false);
+    },
+  );
+
+  it("resolves a creation that got its code, or never asked for one", async () => {
+    const coded = { ...SHELF, accessCode: "K7MP3XQT" };
+
+    await expect(createWith(BoolFlag.TRUE, coded)).resolves.toEqual(coded);
+    await expect(createWith(BoolFlag.FALSE, SHELF)).resolves.toEqual(SHELF);
   });
 
   it("sends to the new server from a window opened after the switch", async () => {

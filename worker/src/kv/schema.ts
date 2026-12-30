@@ -303,6 +303,9 @@ export interface PublicShelf {
   selectionMode: SelectionMode;
   /** Only on an `explicit` shelf; never written on an `all-shared` one. */
   bookIds?: string[];
+  /** The code a visitor must send, plaintext; absent = none needed. Never copied into the
+   *  `public:{shareToken}` snapshot. Rules: `services/publicShelfAccess.ts`. */
+  accessCode?: string;
 }
 
 /** Which books a shelf shows, as sent on create and update. */

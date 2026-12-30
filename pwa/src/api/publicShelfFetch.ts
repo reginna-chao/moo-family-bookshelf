@@ -4,6 +4,7 @@
 import { safeErrorText } from "moo-family-bookshelf-shared/api/safeErrorText";
 import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import { sanitizePublicShelfDataText } from "moo-family-bookshelf-shared/api/entityText";
+import { ACCESS_CODE_HEADER } from "moo-family-bookshelf-shared/publicShelf/accessCode";
 import type {
   ApiResponse,
   PublicShelfData,
@@ -13,15 +14,21 @@ import type {
  * Read a public shelf by its share token. A direct `fetch` that deliberately
  * bypasses `ApiClient`'s `request()` — no auth header, no GET dedup, no 401
  * refresh — because the reader holds only the link. An `error` envelope throws
- * a plain `Error` carrying the HTTP `status`, so the page can tell a 404 apart.
+ * a plain `Error` carrying the HTTP `status` and the envelope's `code`, so the
+ * page can tell a 404 and a wrong access code apart. `accessCode` travels only
+ * in the request header, never in the URL.
  */
 export async function fetchPublicShelf(
   baseUrl: string,
   shareToken: string,
+  accessCode?: string,
 ): Promise<PublicShelfData> {
   const url = `${baseUrl}/api/public/${shareToken}`;
   const response = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(accessCode && { [ACCESS_CODE_HEADER]: accessCode }),
+    },
   });
   const json = (await response.json()) as ApiResponse<PublicShelfData>;
   if (json.error) {
@@ -29,9 +36,10 @@ export async function fetchPublicShelf(
     // 404 loses its own screen (docs/architecture.md → API client 的回應處理).
     const code = safeErrorText(json.error.code, "UNKNOWN_ERROR");
     const message = safeErrorText(json.error.message, "請稍後再試");
-    const err = new Error(`${code}: ${message}`);
-    (err as Error & { status: number }).status = response.status;
-    throw err;
+    throw Object.assign(new Error(`${code}: ${message}`), {
+      status: response.status,
+      code,
+    });
   }
   if (!json.data) {
     throw new Error("EMPTY_RESPONSE: response body missing data");

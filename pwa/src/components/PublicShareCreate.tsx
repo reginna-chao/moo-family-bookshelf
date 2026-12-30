@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CreatePublicShelfBody } from "moo-family-bookshelf-shared/api/types";
 import { BoolFlag, type BookEntry, type SelectionMode } from "@/api/client";
+import { PublicShareCodeOption } from "@/components/PublicShareAccessCode";
 import { PublicShareBookPicker } from "@/components/PublicShareBookPicker";
 import { PublicShareExpiresSelect } from "@/components/PublicShareExpiresSelect";
 import { PublicShareHeader } from "@/components/PublicShareHeader";
@@ -9,13 +10,8 @@ import {
   PublicSharePicksRow,
   PublicShareSourceField,
 } from "@/components/PublicShareSourceField";
-import {
-  BUTTON_BLOCK,
-  FIELD,
-  HINT,
-  INPUT,
-  PRIMARY,
-} from "@/components/publicShareStyles";
+import { PublicShareTitleField } from "@/components/PublicShareTitleField";
+import { BUTTON_BLOCK, HINT, PRIMARY } from "@/components/publicShareStyles";
 import { useIsMounted } from "@/hooks/useIsMounted";
 import {
   OUTCOME_UNKNOWN_MESSAGE,
@@ -25,38 +21,13 @@ import {
 /** Expiry preselected for a new shelf. */
 const DEFAULT_EXPIRES_DAYS = 30;
 
-export interface PublicShareTitleFieldProps {
-  value: string;
-  onChange: (value: string) => void;
-}
-
-/** The shelf name, on the create and the edit screen. */
-export function PublicShareTitleField({
-  value,
-  onChange,
-}: PublicShareTitleFieldProps) {
-  return (
-    <div>
-      <label className={FIELD}>
-        書單名稱
-        <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          maxLength={60}
-          placeholder="例如：想推薦給朋友的書"
-          className={INPUT}
-        />
-      </label>
-      <p className={HINT}>最多 60 個字，看到連結的人也會看到這個名稱。</p>
-    </div>
-  );
-}
-
 export interface PublicShareCreateProps {
   defaultTitle: string;
   books: BookEntry[];
   /** False = the server cannot store a book selection, so none is offered or sent. */
   canPick: boolean;
+  /** False = the server does not check access codes, so none is offered or asked for. */
+  canProtect: boolean;
   /** An earlier press may have created the shelf; only the list, read again, can tell. */
   inDoubt: boolean;
   onCreate: (body: CreatePublicShelfBody) => Promise<void>;
@@ -68,6 +39,7 @@ export function PublicShareCreate({
   defaultTitle,
   books,
   canPick,
+  canProtect,
   inDoubt,
   onCreate,
   onBack,
@@ -80,6 +52,7 @@ export function PublicShareCreate({
   const [source, setSource] = useState<SelectionMode>("all-shared");
   const [picks, setPicks] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
+  const [withCode, setWithCode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const isMounted = useIsMounted();
@@ -90,7 +63,11 @@ export function PublicShareCreate({
   const handleCreate = async () => {
     setErrorMsg("");
     setSaving(true);
-    const base = { title, expiresDays };
+    const base = {
+      title,
+      expiresDays,
+      ...(canProtect && withCode && { accessCodeEnabled: BoolFlag.TRUE }),
+    };
     let failure = "";
     try {
       // No selection fields = every shared book, the one form an older server also understands.
@@ -164,6 +141,13 @@ export function PublicShareCreate({
           value={expiresDays}
           onChange={setExpiresDays}
         />
+        {canProtect && (
+          <PublicShareCodeOption
+            checked={withCode}
+            disabled={saving}
+            onChange={setWithCode}
+          />
+        )}
         <div className="flex min-w-0 flex-col gap-2">
           <button
             type="button"

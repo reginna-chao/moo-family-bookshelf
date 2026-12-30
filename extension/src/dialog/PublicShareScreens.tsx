@@ -55,7 +55,7 @@ export function PublicShareScreens({
     returned: false,
   });
   const isMounted = useIsMounted();
-  const { status, shelves, books, canPick, reload } = list;
+  const { status, shelves, books, canPick, canProtect, reload } = list;
 
   // Not while the shelf may be stale: a new client reloads the list with this screen still open.
   const edited =
@@ -86,6 +86,7 @@ export function PublicShareScreens({
         }
         books={books}
         canPick={canPick}
+        canProtect={canProtect}
         inDoubt={list.inDoubt.includes(null)}
         onCreate={handleCreate}
         onBack={() => setScreen(BACK_TO_LIST)}
@@ -102,6 +103,7 @@ export function PublicShareScreens({
         inDoubt={list.inDoubt.includes(edited.shelfId)}
         books={books}
         canPick={canPick}
+        canProtect={canProtect}
         link={linkFor(edited.shareToken)}
         update={list.update}
         resetToken={list.resetToken}

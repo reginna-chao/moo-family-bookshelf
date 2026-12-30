@@ -2,6 +2,7 @@
 
 import {
   ApiError,
+  BoolFlag,
   type ApiResponse,
   type PersonalBooks,
   type PublicShelf,
@@ -16,6 +17,8 @@ export interface PublicShelfListData {
   maxShelves: number;
   /** False on a server that predates book selection, which must never be sent a selection. */
   canPick: boolean;
+  /** False on a server that does not check access codes, so no screen may say a shelf needs one. */
+  canProtect: boolean;
 }
 
 export interface PublicShelfListState extends PublicShelfListData {
@@ -35,6 +38,7 @@ export const LOADING_LIST: PublicShelfListState = {
   books: [],
   maxShelves: 1,
   canPick: false,
+  canProtect: false,
   errorMsg: "",
   outdated: false,
   savingEarlier: false,
@@ -68,6 +72,26 @@ export interface PublicShelfListClient {
   getPersonalBooks(userId: string): Promise<ApiResponse<PersonalBooks>>;
 }
 
+/**
+ * The shelves without their `accessCode` when the server does not check codes.
+ * A Worker rolled back to an older version still returns the stored field, on
+ * reads and in write replies alike, while its links open without a code.
+ * A shelf without the field stays the same object: `usePublicShelfEditor` takes
+ * a new one for a server reply and forgets that shelf's unconfirmed edits.
+ */
+export function dropUnsupportedCodes(
+  shelves: PublicShelf[],
+  canProtect: boolean,
+): PublicShelf[] {
+  if (canProtect) return shelves;
+  return shelves.map((shelf) => {
+    if (shelf.accessCode === undefined) return shelf;
+    const open = { ...shelf };
+    delete open.accessCode;
+    return open;
+  });
+}
+
 /** Both reads, or a throw: `getPersonalBooks` reports a failure as `{ error }`, never as no books. */
 export async function readPublicShelfList(
   client: PublicShelfListClient,
@@ -82,12 +106,14 @@ export async function readPublicShelfList(
   if (data === undefined) throw new ApiError("EMPTY_RESPONSE", "no books data");
 
   const maxShelves = readMaxShelves(list.maxShelves);
+  const canProtect = list.accessCodeSupported === BoolFlag.TRUE;
   return {
-    shelves: newestFirst(list.shelves),
+    shelves: newestFirst(dropUnsupportedCodes(list.shelves, canProtect)),
     // `null` is an account that has not saved a book list yet.
     books: (data as typeof data | null)?.books ?? [],
     maxShelves: maxShelves ?? 1,
     canPick: maxShelves !== null,
+    canProtect,
   };
 }
 

@@ -54,7 +54,7 @@ const ACTIONS = [
   {
     name: "a source switch",
     shelf: SHELF,
-    start: (editor: Editor) => editor.saveSelection(ALL_SHARED),
+    start: (editor: Editor) => editor.saveAction(ALL_SHARED),
     message: "儲存失敗",
   },
   {
@@ -189,12 +189,12 @@ describe("usePublicShelfEditor · failure messages", () => {
   it.each([
     {
       way: "the next press",
-      clear: (editor: Editor) => void editor.saveSelection(ALL_SHARED),
+      clear: (editor: Editor) => void editor.saveAction(ALL_SHARED),
     },
     { way: "discard", clear: (editor: Editor) => editor.discard() },
   ])("clears a refused action's message on $way", async ({ clear }) => {
     const { writes, editor } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     await writes[0].fail();
     expect(editor().actionError).toBe("儲存失敗");
 
@@ -379,7 +379,7 @@ describe("usePublicShelfEditor · a save whose outcome is unknown", () => {
     {
       way: "the reply to a button press",
       reply: async ({ writes, editor }: ReturnType<typeof setup>) => {
-        act(() => void editor().saveSelection(ALL_SHARED));
+        act(() => void editor().saveAction(ALL_SHARED));
         await writes[1].save();
       },
       sent: 2,
@@ -495,7 +495,7 @@ describe("usePublicShelfEditor · flush", () => {
 
   it("still shows the failed source switch after a later expiry write succeeded", async () => {
     const { writes, flush, editor } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     act(() => editor().setExpiresDays(7));
     const outcome = await flush();
 
@@ -510,7 +510,7 @@ describe("usePublicShelfEditor · flush", () => {
 
   it("does not end the wait when a later write is answered first", async () => {
     const { writes, flush, editor } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     act(() => editor().setExpiresDays(7));
     const outcome = await flush();
 
@@ -581,7 +581,7 @@ describe("usePublicShelfEditor · flush", () => {
 
   it("is not blocked by a failure answered before the press", async () => {
     const { writes, flush, editor } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     act(() => editor().setExpiresDays(7));
     await writes[0].fail();
 
@@ -593,7 +593,7 @@ describe("usePublicShelfEditor · flush", () => {
 
   it("sends a waiting title only after the pending write was saved", async () => {
     const { writes, flush, editor } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     act(() => editor().setTitle("新名稱"));
     const outcome = await flush();
     expect(writes).toHaveLength(1);
@@ -619,7 +619,7 @@ describe("usePublicShelfEditor · flush", () => {
 
   it("resolves false once unmounted, sending nothing more", async () => {
     const { writes, flush, editor, unmount } = setup();
-    act(() => void editor().saveSelection(ALL_SHARED));
+    act(() => void editor().saveAction(ALL_SHARED));
     act(() => editor().setTitle("新名稱"));
     const outcome = await flush();
 
@@ -693,7 +693,7 @@ describe("usePublicShelfEditor · a shelf that is gone", () => {
       {
         edit: "a source switch on its way",
         start: ({ editor }: ReturnType<typeof setup>) =>
-          act(() => void editor().saveSelection(ALL_SHARED)),
+          act(() => void editor().saveAction(ALL_SHARED)),
       },
     ])("reports $edit as lost when only flush found out", async ({ start }) => {
       const view = setup();

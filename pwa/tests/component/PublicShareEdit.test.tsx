@@ -88,6 +88,7 @@ async function renderEdit({
         inDoubt={false}
         books={books}
         canPick={canPick}
+        canProtect
         link="https://pwa.example/public/tok-abc"
         update={async (shelfId, body) => {
           const updated = await update(shelfId, body);

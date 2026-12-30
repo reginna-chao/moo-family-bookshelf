@@ -194,7 +194,6 @@ export function usePublicShelfEditor({
     reopen: async () =>
       (await send({ expiresDays: draft.expiresDays }, "重新開放失敗")) ===
       "saved",
-    saveSelection: async (selection) =>
-      (await send(selection, "儲存失敗")) === "saved",
+    saveAction: async (body) => (await send(body, "儲存失敗")) === "saved",
   };
 }

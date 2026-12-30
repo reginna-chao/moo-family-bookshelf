@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { SyncCodeTextFrame } from "../secureFrame/frames";
 
 const ERROR_MESSAGE_ID = "onboarding-error-view-message";
@@ -10,7 +10,17 @@ export interface WelcomeViewProps {
   hasUsedBefore?: boolean;
 }
 
+/** What the user agrees to before anything is read; each line is a fact that must stay true. */
+const CONSENT_FACTS = [
+  "會讀取你讀墨帳號的 Email、顯示名稱和書櫃裡的書單。你的 Email 會先在瀏覽器中轉換為識別碼，再進行傳送。",
+  "你的顯示名稱和書單會存到伺服器，還沒開放的書也包含在內。家人看得到你的顯示名稱和你開放的書。",
+  "讀取書單的時機：第一次設定時、你按同步時，以及打開個人書櫃時（預設每天最多自動一次，可以在設定裡改或關掉）。",
+  "這是第三方工具，不是讀墨官方提供的。",
+];
+
 export function WelcomeView({ onStart, hasUsedBefore }: WelcomeViewProps) {
+  // Not stored: coming back to this screen asks again.
+  const [agreed, setAgreed] = useState(false);
   return (
     <div className="moo-onboarding-view">
       <h2 className="moo-onboarding-view__heading">歡迎使用家庭書櫃</h2>
@@ -19,15 +29,26 @@ export function WelcomeView({ onStart, hasUsedBefore }: WelcomeViewProps) {
           ? "偵測到你曾使用過家庭書櫃，請重新設定以繼續。"
           : "一鍵開始，自動同步你的讀墨帳號與書單。"}
       </p>
+      <ul className="moo-onboarding-view__facts">
+        {CONSENT_FACTS.map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ul>
+      <label className="moo-onboarding-view__consent">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(e) => setAgreed(e.target.checked)}
+        />
+        我同意讀取以上資料，並讓家庭成員看到我開放的書
+      </label>
       <button
         onClick={onStart}
+        disabled={!agreed}
         className="moo-button moo-button--block moo-button--lg moo-onboarding-view__primary moo-onboarding-view__primary--welcome"
       >
         {hasUsedBefore ? "繼續使用" : "開始使用"}
       </button>
-      <p className="moo-onboarding-view__note">
-        我們僅讀取你的帳號信箱用於生成匿名識別碼，信箱不會上傳至伺服器。
-      </p>
     </div>
   );
 }
@@ -52,9 +73,9 @@ export function CreatedView({
     : "moo-button moo-button--outline moo-onboarding-view__copy";
   return (
     <div className="moo-onboarding-view">
-      <h2 className="moo-onboarding-view__heading">家庭公開書櫃已建立</h2>
+      <h2 className="moo-onboarding-view__heading">家庭書櫃已建立</h2>
       <p className="moo-onboarding-view__body moo-onboarding-view__body--gap16">
-        將以下同步碼分享給家人，他們可以用此代碼加入你的公開書櫃。
+        將以下同步碼分享給家人，他們可以用此代碼加入你的家庭書櫃。
       </p>
       <div className="moo-onboarding-view__code-box">
         <SyncCodeTextFrame
@@ -118,7 +139,7 @@ export function ErrorView({ errorMessage, actions }: ErrorViewProps) {
   );
 }
 
-// IdleView (the only stateful view: useSyncCodeHostVerdict) lives in its own module; this re-export
+// IdleView (stateful through useSyncCodeHostVerdict) lives in its own module; this re-export
 // is permanent — Onboarding.tsx and OnboardingViews.test.tsx import it from here.
 export { IdleView } from "./IdleView";
 export type { IdleViewProps } from "./IdleView";

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  dropUnsupportedCodes,
   issuesOnReopen,
   LOADING_LIST,
   NO_ISSUES,
@@ -137,7 +138,12 @@ export function usePublicShelfList({
         if (isCurrent()) {
           setState((prev) => ({
             ...prev,
-            shelves: newestFirst(apply(prev.shelves, result)),
+            shelves: newestFirst(
+              dropUnsupportedCodes(
+                apply(prev.shelves, result),
+                prev.canProtect,
+              ),
+            ),
           }));
           // A second creation says nothing about whether the first one worked.
           if (shelfId !== null) setIssues((p) => withDoubt(p, shelfId, false));

@@ -1,8 +1,13 @@
 import { describe, it, expect } from "vitest";
-import type { PublicShelf } from "moo-family-bookshelf-shared/api/types";
 import {
+  BoolFlag,
+  type PublicShelf,
+} from "moo-family-bookshelf-shared/api/types";
+import {
+  dropUnsupportedCodes,
   issuesOnReopen,
   NO_ISSUES,
+  readPublicShelfList,
   withDoubt,
   withoutRefusal,
   withReopenResult,
@@ -74,6 +79,68 @@ describe("withoutRefusal", () => {
       ...issues,
       refusedReopens: left.map(refusal),
     });
+  });
+});
+
+/** A server without access codes may still return a stored one, which its links do not ask for. */
+describe("dropUnsupportedCodes", () => {
+  const shelf = (shelfId: string, accessCode?: string): PublicShelf => ({
+    shelfId,
+    shareToken: `tok-${shelfId}`,
+    title: `書單 ${shelfId}`,
+    expiresDays: 7,
+    createdAt: 0,
+    expiresAt: 1,
+    selectionMode: "all-shared",
+    ...(accessCode !== undefined && { accessCode }),
+  });
+
+  it("changes nothing when the server checks codes", () => {
+    const shelves = [shelf("s1", "K7MP3XQT"), shelf("s2")];
+
+    expect(dropUnsupportedCodes(shelves, true)).toBe(shelves);
+  });
+
+  it.each([
+    { name: "a usable", accessCode: "K7MP3XQT" },
+    { name: "an unreadable", accessCode: "" },
+  ])("drops $name code from a copy", ({ accessCode }) => {
+    const stored = shelf("s1", accessCode);
+
+    expect(dropUnsupportedCodes([stored], false)).toStrictEqual([shelf("s1")]);
+    expect(stored.accessCode).toBe(accessCode);
+  });
+
+  // The edit screen takes a new object for a server reply (see `usePublicShelfEditor`).
+  it("leaves a shelf without a code the same object", () => {
+    const open = shelf("s1");
+
+    expect(
+      dropUnsupportedCodes([open, shelf("s2", "K7MP3XQT")], false)[0],
+    ).toBe(open);
+  });
+
+  it.each([
+    { name: "says it checks codes", flag: BoolFlag.TRUE, canProtect: true },
+    { name: "says it does not", flag: BoolFlag.FALSE, canProtect: false },
+    { name: "says nothing", flag: undefined, canProtect: false },
+  ])("reads a list whose server $name", async ({ flag, canProtect }) => {
+    const data = await readPublicShelfList(
+      {
+        listPublicShelves: async () => ({
+          shelves: [shelf("s1", "K7MP3XQT")],
+          maxShelves: 5,
+          accessCodeSupported: flag,
+        }),
+        getPersonalBooks: async () => ({ data: { books: [] } as never }),
+      },
+      "user",
+    );
+
+    expect(data.canProtect).toBe(canProtect);
+    expect(data.shelves).toStrictEqual([
+      shelf("s1", canProtect ? "K7MP3XQT" : undefined),
+    ]);
   });
 });
 
