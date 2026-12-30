@@ -32,10 +32,10 @@ const SELF_ID = "user-self";
 const ALICE_ID = "user-alice";
 const BOB_ID = "user-bob";
 
-/** Minimal book stubs with ids b0..b{n-1} (hidden refs key on `bookId`). */
-function books(n: number): BookEntry[] {
+/** Book stubs with ids {prefix}0..{prefix}{n-1}; a prefix per member, as a shared id counts once. */
+function books(prefix: string, n: number): BookEntry[] {
   return Array.from({ length: n }, (_, i) => ({
-    bookId: `b${i}`,
+    bookId: `${prefix}${i}`,
     title: `Book ${i}`,
     author: "",
     isbn: "",
@@ -47,9 +47,9 @@ function books(n: number): BookEntry[] {
 }
 
 const members: MemberBooks[] = [
-  { userId: SELF_ID, displayName: "我", books: books(2) },
-  { userId: ALICE_ID, displayName: "Alice", books: books(3) },
-  { userId: BOB_ID, displayName: "Bob", books: books(0) }, // no books → excluded from per-member options
+  { userId: SELF_ID, displayName: "我", books: books("s", 2) },
+  { userId: ALICE_ID, displayName: "Alice", books: books("b", 3) },
+  { userId: BOB_ID, displayName: "Bob", books: books("c", 0) }, // no books → excluded from per-member options
 ];
 
 interface RenderArgs {
@@ -473,10 +473,10 @@ describe("MemberDropdown", () => {
   });
 
   describe("hidden books", () => {
-    // Hide Alice's b1 and the viewer's b0.
+    // Hide Alice's b1 and the viewer's s0.
     const HIDDEN = new Set([
       familyPrefRef(ALICE_ID, "b1"),
-      familyPrefRef(SELF_ID, "b0"),
+      familyPrefRef(SELF_ID, "s0"),
     ]);
 
     it.each<{ label: string; expected: string }>([

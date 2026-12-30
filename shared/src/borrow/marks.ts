@@ -75,17 +75,20 @@ export function markForBook(
   return ownerId === userId ? undefined : marks.get(bookId);
 }
 
-/** Count the CURRENT shared cards that carry a mark, the viewer's own copies excluded. */
+/** Count the CURRENT shared books that carry a mark, each once however many members share it; the
+ *  viewer's own copies are excluded. */
 export function countBorrowMarked(
   members: readonly FamilyShelfMemberBooks[],
   marks: ReadonlyMap<string, BorrowMark>,
   userId: string,
 ): number {
-  let count = 0;
+  const bookIds = new Set<string>();
   for (const member of members) {
     for (const book of member.books) {
-      if (markForBook(marks, member.userId, book.bookId, userId)) count += 1;
+      if (markForBook(marks, member.userId, book.bookId, userId)) {
+        bookIds.add(book.bookId);
+      }
     }
   }
-  return count;
+  return bookIds.size;
 }

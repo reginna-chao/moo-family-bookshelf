@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
 import { buildBorrowFailureText } from "moo-family-bookshelf-shared/borrow/messages";
+import type { BookOwner } from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import {
   BorrowStatus,
   type ApiClient,
   type BorrowRequest,
 } from "../api/client";
 import { ApiError, AUTH_REFRESH_RATE_LIMITED } from "../api/types";
-import type { FamilyShelfBook } from "./useFamilyShelfBooks";
 
 export interface UseBorrowActionParams {
   apiClient: ApiClient;
@@ -18,8 +18,8 @@ export interface UseBorrowActionParams {
 }
 
 export interface BorrowAction {
-  /** Send a borrow request for one book. Never rejects — failures land in `failureText`. */
-  borrow: (book: FamilyShelfBook) => Promise<void>;
+  /** Ask `owner` to lend the book. Never rejects — failures land in `failureText`. */
+  borrow: (bookId: string, owner: BookOwner) => Promise<void>;
   /** 繁體中文 report for the latest FAILED create; empty while none is outstanding. */
   failureText: string;
   /** Attempt number behind that report, bumped on every failure only. Put it on the banner's `key`:
@@ -87,14 +87,15 @@ export function useBorrowAction({
   }, [borrowRequests, userId]);
 
   const borrow = useCallback(
-    async (book: FamilyShelfBook) => {
+    async (bookId: string, owner: BookOwner) => {
       try {
+        // The owner searches their own Readmoo shelf by this title: send their copy's, not the card's.
         await apiClient.createBorrowRequest(familyId, {
-          bookId: book.bookId,
-          bookTitle: book.title,
-          bookAuthor: book.author,
-          bookCoverUrl: book.coverUrl,
-          ownerId: book.ownerId,
+          bookId,
+          bookTitle: owner.title,
+          bookAuthor: owner.author,
+          bookCoverUrl: owner.coverUrl,
+          ownerId: owner.ownerId,
         });
       } catch (err) {
         // A new attempt number on EVERY failure, repeats included — it re-mounts the banner so the

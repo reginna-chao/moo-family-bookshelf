@@ -184,7 +184,7 @@ export function FamilyShelf({ userId, pageSize }: FamilyShelfProps) {
           viewerCanLend,
           memberCanLendMap,
           pendingBookIds,
-          onBorrow: (book) => void borrow(book),
+          onBorrow: (bookId, owner) => void borrow(bookId, owner),
           onToggleHidden: toggleHidden,
           isHidden,
           isFavorite,

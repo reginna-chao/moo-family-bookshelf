@@ -3,12 +3,13 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import React from "react";
 import { FamilyBookRow } from "@/components/FamilyBookRow";
-import type { FamilyBookRowBook } from "@/components/FamilyBookRow";
 import { BoolFlag } from "@/api/client";
+import type { BookWithMember } from "@/hooks/useFamilyShelfBooks";
 import {
   BORROW_MARK_LABEL,
   type BorrowMark,
 } from "moo-family-bookshelf-shared/borrow/marks";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * FamilyBookRow: the list-view row, its link attributes, the two server-supplied URL gates (cover
@@ -53,9 +54,7 @@ import {
  * the attribute check can tell "omitted" from "empty" — only it fails if `|| undefined` is dropped.
  */
 
-function makeBook(
-  overrides: Partial<FamilyBookRowBook> = {},
-): FamilyBookRowBook {
+function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
   return {
     bookId: "book-1",
     title: "測試書名",
@@ -65,8 +64,7 @@ function makeBook(
     readmooUrl: "https://readmoo.com/book/book-1",
     category: "",
     isShared: BoolFlag.TRUE,
-    memberName: "Alice",
-    ownerId: "user-2",
+    owners: [bookOwner("Alice")],
     isUpdated: BoolFlag.FALSE,
     ...overrides,
   };
@@ -79,6 +77,18 @@ describe("FamilyBookRow", () => {
     expect(screen.getByText("測試書名")).toBeInTheDocument();
     expect(screen.getByText("測試作者")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
+  });
+
+  it("lists every owner in one badge", () => {
+    render(
+      <FamilyBookRow
+        book={makeBook({ owners: [bookOwner("小明"), bookOwner("大明")] })}
+      />,
+    );
+
+    expect(
+      screen.getAllByText(/小明|大明/).map((el) => el.textContent),
+    ).toEqual(["小明、大明"]);
   });
 
   it("shows update badge when isUpdated is TRUE", () => {

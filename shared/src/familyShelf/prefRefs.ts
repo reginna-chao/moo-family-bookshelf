@@ -15,27 +15,29 @@ export function familyPrefRef(ownerId: string, bookId: string): string {
 }
 
 /**
- * Count how many CURRENT shared cards are present in `refs`.
+ * Count how many CURRENT shared books have at least one copy in `refs`. The
+ * shelf merges the copies of one book into one card (`mergeCopies.ts`), so
+ * several marked copies count once.
  *
- * Membership is checked against current cards only, so orphan refs (pointing
+ * Membership is checked against current copies only, so orphan refs (pointing
  * to a no-longer-existing owner/book) are naturally excluded from the count.
  */
 export function countRefs(
   members: readonly FamilyShelfMemberBooks[],
   refs: ReadonlySet<string>,
 ): number {
-  let count = 0;
+  const bookIds = new Set<string>();
   for (const member of members) {
     for (const book of member.books) {
       if (refs.has(familyPrefRef(member.userId, book.bookId))) {
-        count += 1;
+        bookIds.add(book.bookId);
       }
     }
   }
-  return count;
+  return bookIds.size;
 }
 
-/** Count how many CURRENT shared cards are hidden. */
+/** Count how many CURRENT shared books have a hidden copy. */
 export function countHidden(
   members: readonly FamilyShelfMemberBooks[],
   hiddenRefs: ReadonlySet<string>,
@@ -43,7 +45,7 @@ export function countHidden(
   return countRefs(members, hiddenRefs);
 }
 
-/** Count how many CURRENT shared cards are favorited. */
+/** Count how many CURRENT shared books have a favorited copy. */
 export function countFavorites(
   members: readonly FamilyShelfMemberBooks[],
   favoriteRefs: ReadonlySet<string>,

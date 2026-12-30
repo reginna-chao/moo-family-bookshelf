@@ -645,6 +645,7 @@
   background: var(--moo-primary-bg);
   padding: 1px 6px;
   border-radius: var(--moo-global-border-radius);
+  overflow-wrap: anywhere;
 }
 
 .moo-book-card__actions {
@@ -1253,12 +1254,14 @@
   background: var(--moo-primary-bg);
   padding: 1px 6px;
   border-radius: var(--moo-global-border-radius);
-  flex-shrink: 0;
-  white-space: nowrap;
+  max-width: 40%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Mobile: badge stacks under the author, left-aligned, not stretched full width. */
 .moo-book-row__member--stacked {
+  max-width: 100%;
   align-self: flex-start;
   margin-top: 2px;
 }

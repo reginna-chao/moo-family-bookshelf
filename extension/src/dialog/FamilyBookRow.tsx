@@ -4,6 +4,7 @@ import type { BookWithMember } from "./BookCard";
 import { FavoriteButton } from "./FavoriteButton";
 import { LazyCover } from "./LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu";
+import { ownerNames } from "moo-family-bookshelf-shared/familyShelf/mergeCopies";
 import { safeBookUrl } from "moo-family-bookshelf-shared/safeUrl/safeBookUrl";
 import { safeCoverUrl } from "moo-family-bookshelf-shared/safeUrl/safeCoverUrl";
 import {
@@ -21,13 +22,13 @@ export interface FamilyBookRowProps {
   showBorrowButton?: boolean;
   onBorrowClick?: () => void;
   borrowRequestPending?: boolean;
-  /** Toggle hide/unhide for this copy-scoped card (v1.5.0). */
+  /** Toggle hide/unhide for every copy on this card. */
   onHideToggle?: () => void;
   /** Label for the hide/unhide menu item, e.g. "隱藏書籍" / "取消隱藏". */
   hideActionLabel?: string;
-  /** Whether the viewer has favorited this copy-scoped card (v1.5.0). */
+  /** Whether the viewer has favorited any copy on this card. */
   isFavorite?: boolean;
-  /** Toggle favorite/unfavorite for this copy-scoped card (v1.5.0). */
+  /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle?: () => void;
   /** On mobile, stack the owner badge below the author instead of as a sibling. */
   isMobile?: boolean;
@@ -57,6 +58,7 @@ export function FamilyBookRow({
   const borrowBtnClass = borrowRequestPending
     ? "moo-button moo-button--xs moo-book-row__borrow-btn moo-book-row__borrow-btn--pending"
     : "moo-button moo-button--xs moo-book-row__borrow-btn";
+  const memberNames = ownerNames(book.owners);
 
   return (
     <a
@@ -100,13 +102,11 @@ export function FamilyBookRow({
         )}
         {isMobile && (
           <span className="moo-book-row__member moo-book-row__member--stacked">
-            {book.memberName}
+            {memberNames}
           </span>
         )}
       </div>
-      {!isMobile && (
-        <span className="moo-book-row__member">{book.memberName}</span>
-      )}
+      {!isMobile && <span className="moo-book-row__member">{memberNames}</span>}
       {showBorrowButton && (
         <button
           type="button"

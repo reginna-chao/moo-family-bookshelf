@@ -19,6 +19,12 @@ const FAMILY: FamilyShelfMemberBooks[] = [
   member("user-c", []),
 ];
 
+// Both share "dup"; each also has one book of their own.
+const PAIR: FamilyShelfMemberBooks[] = [
+  member(VIEWER, ["dup", "s1"]),
+  member("user-a", ["dup", "a1"]),
+];
+
 interface Case {
   name: string;
   members: FamilyShelfMemberBooks[];
@@ -85,6 +91,41 @@ const cases: Case[] = [
     byMember: { [VIEWER]: 2, "user-a": 0, "user-b": 2, "user-c": 0 },
   },
   {
+    name: "counts a book two members share once in all, and once for each of them",
+    members: PAIR,
+    hidden: [],
+    all: 3,
+    allExceptSelf: 2,
+    byMember: { [VIEWER]: 2, "user-a": 2 },
+  },
+  {
+    name: "keeps counting a shared book while one copy of it is still visible",
+    members: PAIR,
+    hidden: [familyPrefRef("user-a", "dup")],
+    all: 3,
+    allExceptSelf: 1,
+    byMember: { [VIEWER]: 2, "user-a": 1 },
+  },
+  {
+    name: "drops a shared book once every copy of it is hidden",
+    members: PAIR,
+    hidden: [familyPrefRef(VIEWER, "dup"), familyPrefRef("user-a", "dup")],
+    all: 2,
+    allExceptSelf: 1,
+    byMember: { [VIEWER]: 1, "user-a": 1 },
+  },
+  {
+    name: "counts a book two OTHER members share once in all-except-self",
+    members: [
+      member(VIEWER, []),
+      ...["user-a", "user-b"].map((id) => member(id, ["dup"])),
+    ],
+    hidden: [],
+    all: 1,
+    allExceptSelf: 1,
+    byMember: { [VIEWER]: 0, "user-a": 1, "user-b": 1 },
+  },
+  {
     name: "returns all zeros and an empty map for an empty family",
     members: [],
     hidden: [familyPrefRef("user-a", "a1")],
@@ -115,13 +156,13 @@ describe("countVisibleByMemberScope", () => {
     expect(counts.byMember.has("outsider")).toBe(false);
   });
 
-  it("sums two list entries that share one userId instead of overwriting", () => {
+  it("joins two list entries that share one userId, a repeated book counted once", () => {
     const counts = countVisibleByMemberScope(
-      [member("user-a", ["a1"]), member("user-a", ["a2", "a3"])],
+      [member("user-a", ["a1", "a2"]), member("user-a", ["a2", "a3", "a4"])],
       VIEWER,
-      new Set([familyPrefRef("user-a", "a3")]),
+      new Set([familyPrefRef("user-a", "a4")]),
     );
-    expect(counts.byMember.get("user-a")).toBe(2);
-    expect(counts.all).toBe(2);
+    expect(counts.byMember.get("user-a")).toBe(3);
+    expect(counts.all).toBe(3);
   });
 });

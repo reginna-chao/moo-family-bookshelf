@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { BookCard, FilterButton, BookWithMember } from "@/dialog/BookCard";
 import { BoolFlag } from "@/api/client";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * BookCard and FilterButton: rendering, the scoped style classes, and the two server-supplied URL
@@ -50,7 +51,7 @@ function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
     category: "",
     isShared: BoolFlag.FALSE,
     isUpdated: BoolFlag.FALSE,
-    memberName: "小明",
+    owners: [bookOwner("小明")],
     ...overrides,
   };
 }
@@ -138,15 +139,27 @@ describe("BookCard", () => {
   });
 
   it("renders member name badge", () => {
-    render(<BookCard book={makeBook({ memberName: "大明" })} />);
+    render(<BookCard book={makeBook({ owners: [bookOwner("大明")] })} />);
 
     const badge = screen.getByText("大明");
     expect(badge).toBeInTheDocument();
     expect(badge.tagName).toBe("SPAN");
   });
 
+  it("lists every owner in one badge, and the card's own title and author", () => {
+    render(
+      <BookCard
+        book={makeBook({ owners: [bookOwner("小明"), bookOwner("大明")] })}
+      />,
+    );
+
+    expect(screen.getByText("小明、大明")).toBeInTheDocument();
+    expect(screen.queryByText("小明")).not.toBeInTheDocument();
+    expect(screen.queryByText(/那本的/)).not.toBeInTheDocument();
+  });
+
   it("member name badge carries the scoped member class (blue styling in styles.css)", () => {
-    render(<BookCard book={makeBook({ memberName: "小明" })} />);
+    render(<BookCard book={makeBook({ owners: [bookOwner("小明")] })} />);
 
     const badge = screen.getByText("小明");
     expect(badge).toHaveClass("moo-book-card__member");

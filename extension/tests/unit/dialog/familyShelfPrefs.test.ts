@@ -137,6 +137,33 @@ describe("countFavorites", () => {
   });
 });
 
+/** Two owners share "same"; owner-1 also has "b1". */
+const SHARED_BOOK_MEMBERS: MemberBooks[] = [
+  makeMember("owner-1", ["same", "b1"]),
+  makeMember("owner-2", ["same"]),
+];
+
+describe.each([
+  { name: "countHidden", count: countHidden },
+  { name: "countFavorites", count: countFavorites },
+])("$name of a book two members share", ({ count }) => {
+  it.each([
+    { name: "one copy is marked", refs: ["owner-2:same"], expected: 1 },
+    {
+      name: "both copies are marked",
+      refs: ["owner-1:same", "owner-2:same"],
+      expected: 1,
+    },
+    {
+      name: "both copies and another book are marked",
+      refs: ["owner-1:same", "owner-2:same", "owner-1:b1"],
+      expected: 2,
+    },
+  ])("is $expected when $name", ({ refs, expected }) => {
+    expect(count(SHARED_BOOK_MEMBERS, new Set(refs))).toBe(expected);
+  });
+});
+
 describe("countRefs", () => {
   const members: MemberBooks[] = [
     makeMember("owner-1", ["b1", "b2"]),

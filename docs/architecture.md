@@ -269,11 +269,19 @@ Extension 的書單同步（讀取 → 合併 → 整份 PUT）會帶上它讀�
 
 每本書可以帶三個選填的系列欄位，`PUT`／`GET /api/user/:id/books` 與這個端點都會帶上：`seriesId`（trim 後 1–64 字）、`seriesTitle`（trim 後 1–200 字）、`seriesOrder`（1–100000 的整數，第幾集）。三個一起存在，或全部不存在。規則只有一份（`shared/src/api/bookSeries.ts` 的 `parseBookSeries`），Worker 寫入與兩端讀取共用；任何一個不合格就三個都丟掉，書照留，不回 400。系列總集數不儲存也不傳送，因為存下來的數字會停在上次同步的時候。
 
-**系列檢視**：分組、集序與封面挑選在 `shared/src/familyShelf/series.ts`，搜尋、排序、分頁與打開中的系列由兩端的 `useFamilyShelfListing.ts` 管理，不另外打 API。
+**重複的書**：一個家庭最多兩位成員，所以一本書最多有兩位擁有者：檢視者與另一位家人。兩本都列得到的只有跨成員的檢視（「所有人的書」「我的最愛」「隱藏的書」）；預設的「其他家人的書」不含檢視者自己那本。端點照舊回傳每位成員各自的書，不合併。兩端的 `useFamilyShelfBooks.ts` 先套用成員與檢視篩選，再以 `mergeBookCopies`（`shared/src/familyShelf/mergeCopies.ts`）把 `bookId` 相同的書合併成一張卡片，之後才做分類、搜尋、排序、分頁與系列分組。固定合併，沒有開關；書名相同但 `bookId` 不同（不同版本）仍是兩張。
 
-- 「N 本」等於點進去看到的卡片數，從目前符合成員、分類與搜尋條件的書算出。兩位家人各有同一集時算 2 本，兩張卡都留著，因為借閱對象不同。
+- 卡片列出擁有者的名字，以「、」連接。書名、作者取第一本的，封面與書籍連結取第一個通過白名單的，分類取第一個有值的；任一本是新分享的就顯示「更新」。另一本的書名不同時，也搜尋得到。
+- 系列資料取第一個有效的那本，兩本的集序不同時取較大的（成員同步時間不同，存到的集序可能不同）。
+- 借閱申請送給卡片上的另一位家人（`borrowTarget`）；卡片上只有檢視者自己、對方關閉借閱，或檢視者自己關閉借閱時，不顯示「申請借閱」。申請送出的書名、作者、封面是對方那本的，因為他借出時 Extension 會拿申請裡的書名搜尋他自己的書櫃。
+- 收藏與隱藏的儲存單位不變，仍是 `{ownerId}:{bookId}`，按一次會套用到卡片上列出的每一本。任一本已收藏，愛心就是亮的。部分被隱藏的書，一般檢視只列沒被隱藏的擁有者，隱藏檢視只列被隱藏的；我的最愛檢視以書為單位，兩位擁有者都列出。沒列在卡片上的那本不受影響，例如預設檢視不含檢視者自己那本。
+- 成員選單與各檢視的本數都以不同的 `bookId` 計算。
+
+**系列檢視**：分組、依集序排列與封面挑選在 `shared/src/familyShelf/series.ts`，搜尋、排序、分頁與打開中的系列由兩端的 `useFamilyShelfListing.ts` 管理，不另外打 API。
+
+- 「N 本」等於點進去看到的卡片數，從目前符合成員、分類與搜尋條件的書算出。檢視者與家人各有同一集時已合併成一張卡，算 1 本。
 - 沒有系列的書不會出現在系列檢視。
-- 點進系列後固定依集序排列，排序選單只排系列卡片。同一個 bookId 在兩位成員身上的集序不同時（同步時間不同），一律取較大的，所以同一集的卡片相鄰。
+- 點進系列後固定依集序排列，排序選單只排系列卡片。兩位成員的集序不同時，已在合併時取較大的（見上方「重複的書」）。
 - 每次打開家庭書櫃都從「書籍」開始，不記住上次的切換。
 - 系列的最後一本被隱藏或取消分享時，自動回到系列清單，焦點放在清單上；之後這個系列再出現也不會自己打開。
 
@@ -1429,11 +1437,11 @@ interface PublicShelfSnapshot {
 - **無法定位就丟棄**（成員清單、家庭書櫃、借閱清單；個人書單相反，見下方「個人書單只轉換 `BoolFlag`，絕不丟書」）：元素不是 plain object，或身分欄位（成員 `userId`、書 `bookId`、借閱 `requestId`）不是非空字串，就整筆丟棄——它當不了 React key、名稱查表的鍵或家庭書櫃偏好 ref 的擁有者那一半，也當不了 `updateMemberSettings`／`removeMember` 的 `:uid` 或 `PATCH /api/borrow/:id` 的目標。
 - **其餘欄位正規化**：非字串降為 `""`（消費端都有 `||` 備援，`""` 對 `localeCompare` 與 `.slice` 都安全）。成員的兩個選填欄位不符宣告型別時直接省略：`canLend` 只接受 `BoolFlag` 的兩個值（`true`、`2`、`"1"` 都當作缺少），缺少照舊讀成 TRUE（兩端 `MemberList.tsx` 的 `canLend !== BoolFlag.FALSE`，相容還沒有這個欄位的舊版 Worker）；`readmooName` 缺少時，「尚未記錄」提示照舊顯示。
 - **家庭書櫃的身分欄位為什麼丟棄而不是正規化**：降為 `""` 仍保留元素，兩筆這樣的元素就會在空字串上相撞，造成四種看得到的後果（都不會當掉）：
-  1. React key 重複：兩端的成員篩選選單以 `m.userId` 當 key（`memberFilterOptions.tsx`），書卡以 `` `${memberName}-${bookId}` `` 當 key（Extension `FamilyShelfBookList.tsx`、PWA `FamilyBookList.tsx`）。
+  1. React key 重複：兩端的成員篩選選單以 `m.userId` 當 key（`memberFilterOptions.tsx`）。書卡以 `bookId` 當 key（Extension `FamilyShelfBookList.tsx`、PWA `FamilyBookList.tsx`），合併後每個 `bookId` 只有一張卡，不會重複；但 `bookId` 都是 `""` 的書會被合併成同一張卡。
   2. 成員標籤空白：`displayName || userId.slice(0, 8)` 兩半都是 `""`。
   3. 檢視者私人的家庭書櫃偏好塌縮：`familyPrefRef` 組成 `` `${ownerId}:${bookId}` ``（`shared/src/familyShelf/prefRefs.ts`），隱藏或收藏一張壞卡會作用到所有壞卡，塌縮後的 ref 還會經 `updateFamilyPrefs` 存到伺服器。
   4. 更新追蹤基準損壞：`baseline[member.userId]`（`shared/src/familyShelf/updateTracking.ts`）把所有壞成員塌縮到同一個 `""` 鍵，並存進 `chrome.storage.local`／`localStorage`。
-- **已知殘餘，刻意不處理**：規則是「可用」而不是「唯一」。兩名成員共用同一個非空 `userId` 會直接重現 1 與 4，若再共用 `bookId` 也會重現 3；同一名成員有兩本 `bookId` 相同的書會重現 1 與 3。只有 2 被完全排除（空白標籤需要 `userId === ""`，存活的成員不可能再有）。成員清單有相同的殘餘；官方 Worker 也不對 `bookId` 去重（`worker/src/routes/user.ts` 的 `parseBooks`），去重會是兩端的政策變更而不是邊界檢查，而且這些碰撞都不會讓畫面當掉。
+- **已知殘餘，刻意不處理**：規則是「可用」而不是「唯一」。兩名成員共用同一個非空 `userId` 會直接重現 1 與 4，若再共用 `bookId` 也會重現 3；同一名成員有兩本 `bookId` 相同的書會合併成一張卡，並重現 3。只有 2 被完全排除（空白標籤需要 `userId === ""`，存活的成員不可能再有）。成員清單有相同的殘餘；官方 Worker 也不對 `bookId` 去重（`worker/src/routes/user.ts` 的 `parseBooks`），去重會是兩端的政策變更而不是邊界檢查，而且這些碰撞都不會讓畫面當掉。
 - **公開書櫃（擁有者端）格式不對就拋出 `INVALID_RESPONSE`**（`shared/src/api/publicShelfValidation.ts`，之後才跑文字層）：清單不是陣列、其中一份不是物件，或 `expiresAt`／`expiresDays` 不是有限數字也不是 `null`（缺少也算），或兩者只有一個是 `null`（Worker 一定兩個一起寫；過期的書單若 `expiresDays` 是 `null`，重新開放會變成永久），整個回應都不採用，不補成 `null`（`null` 是永久），也不跳過那一份（使用者會以為那個連結不存在）；其他欄位只修正：`bookIds` 只留字串、`explicit` 書單的壞清單變成空清單，`createdAt` 變成 0，看不懂的 `selectionMode` 不會變成 `all-shared`。
 - **重建或保留**：成員清單與借閱清單的元素以全新物件字面值重建（成員最多 4 個欄位、借閱剛好 12 個），絕不展開原始元素，惡意的多餘屬性（包括 `JSON.parse` 產生的自有 `__proto__` 鍵）因此進不了畫面狀態。家庭書櫃刻意不同：存活的**成員**以 `{ ...element, books }` 保留——固定的欄位清單可能悄悄丟掉日後新增的欄位（例如對更新追蹤有意義的三態 `lastUpdated`），而重建要防的多餘屬性風險在這裡不存在，因為兩個消費端在進入畫面狀態前都會重建成 3 個欄位的新物件（Extension `useFamilyDataBookshelf.ts` 的 `parsedMembers`、PWA `useFamilyData.tsx` 的 `memberBooks`）。存活的**書**完全不動：`isShared`、`isArchived`、`coverUrl` 不在文字層處理的欄位裡，卻缺一不可——`isShared === BoolFlag.TRUE` 就是家庭書櫃的篩選本身，重建會把它們刪掉。欄位的型別轉換一律留給後跑的文字層。
 - **個人書單只轉換 `BoolFlag`，絕不丟書**（`personalBooksValidation.ts`）：自架 Worker 若回傳 `isShared: true`，`true === BoolFlag.TRUE` 不成立，這個值卻會經合併原樣 PUT 回伺服器，正是 `BoolFlag` 慣例要防的跨平台錯誤。所以每個 plain object 元素的 `isShared` 只有剛好是 `1` 才是 `BoolFlag.TRUE`，其他值（`true`、`"1"`、`2`、缺少）都當作 `BoolFlag.FALSE`——與 Worker 自己的 `toBoolFlag`（`worker/src/routes/user.ts`）相同，也符合預設不開放，不開放的書不可能因此變成開放；`isArchived` 只保留 `BoolFlag` 的兩個值，其他值直接省略鍵（缺少讀成未封存，`mergeBooks` 的 `?? existing?.isArchived ?? BoolFlag.FALSE`）。這一層絕不丟棄、不重排元素，也不碰 `bookId`：下一次整份 PUT 會以用戶端的書單取代伺服器上的，在這裡丟掉的書會從伺服器被刪掉。不是 plain object 的元素原樣通過（文字層的 `sanitizeList` 照舊處理）；`data` 不是物件或 `books` 不是陣列時整份原樣通過，交給文字層與 `loadSavedBooks`。元素以展開保留其餘欄位，與成員清單的重建相反，因為整份 PUT 會把不認得的書欄位送回伺服器，固定的欄位清單會把它們刪掉。`data` 的其他欄位（`removedUnsharedBookIds`、`familyShelfPrefs`、`newBookDefaultShared` 等）原樣通過。

@@ -12,6 +12,7 @@ import {
   BORROW_MARK_LABEL,
   type BorrowMark,
 } from "moo-family-bookshelf-shared/borrow/marks";
+import { bookOwner } from "../helpers/bookOwner";
 
 /**
  * `FamilyBookCard` is the GRID-layout twin of `FamilyBookRow` (the default view
@@ -82,8 +83,7 @@ function makeBook(overrides: Partial<BookWithMember> = {}): BookWithMember {
     readmooUrl: "https://readmoo.com/book/book-1",
     category: "",
     isShared: BoolFlag.TRUE,
-    memberName: "Alice",
-    ownerId: "user-2",
+    owners: [bookOwner("Alice")],
     isUpdated: BoolFlag.FALSE,
     ...overrides,
   };
@@ -96,7 +96,6 @@ function renderCard(
   return render(
     <FamilyBookCard
       book={book}
-      isOwnBook={false}
       showBorrowButton={false}
       borrowRequestPending={false}
       hideActionLabel="隱藏書籍"
@@ -116,6 +115,14 @@ function coverFallback(container: HTMLElement): Element | null {
 }
 
 describe("FamilyBookCard", () => {
+  it("lists every owner in one line, and the card's own title and author", () => {
+    renderCard(makeBook({ owners: [bookOwner("小明"), bookOwner("大明")] }));
+
+    expect(screen.getByText("小明、大明")).toBeInTheDocument();
+    expect(screen.queryByText("小明")).not.toBeInTheDocument();
+    expect(screen.queryByText(/那本的/)).not.toBeInTheDocument();
+  });
+
   describe("cover URL whitelist", () => {
     // Positive control: without it the negative cases below would still pass on
     // a card that never renders a cover at all.

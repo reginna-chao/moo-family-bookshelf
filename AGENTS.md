@@ -30,7 +30,7 @@ moo-family-bookshelf/
 │   │   ├── borrow/             # Borrow wire types + borrow-list payload validation + borrow-request failure copy (error code → 繁中 string) + borrow-history cap and its UI hints + the borrowed-books request with its response validation + the 借閱中 / 借閱過 mark rules and labels + the member can-lend map
 │   │   ├── config/             # Readmoo host/selector config, report links
 │   │   ├── crypto/             # deriveUserId / sha256Hex + sync code encode/decode
-│   │   ├── familyShelf/        # Family-shelf sort, series grouping + series-card covers, update tracking, pref refs + pref-sync controller
+│   │   ├── familyShelf/        # Family-shelf sort, merging of duplicate books, series grouping + series-card covers, update tracking, pref refs + pref-sync controller
 │   │   ├── hostNote/           # SyncCodeHostNote copy (join / verify / onboarding lead-ins)
 │   │   ├── icons/              # Inline brand SVG paths
 │   │   ├── invite/             # Invite message templates
