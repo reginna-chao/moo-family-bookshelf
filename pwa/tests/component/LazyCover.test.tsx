@@ -17,6 +17,10 @@ import { LazyCover } from "@/components/LazyCover";
  * loading, no element in the subtree may carry an `animate-` class (`animate-spin`, `animate-pulse`,
  * …). The positive companion (the overlay is present) keeps that negative check from passing on a
  * cover that is not in "loading" at all.
+ *
+ * Changed `src`: a mounted cover can be given another URL (a family card keyed by `bookId` shows a
+ * different owner's copy when the member filter changes). Each URL starts from "loading" on its own
+ * img; any other prop change keeps the img, or every parent render would reload the cover.
  */
 
 /** The loading overlay (rendered only while status === "loading"), if present.
@@ -147,6 +151,62 @@ describe("LazyCover", () => {
 
       expect(screen.getByTestId("fallback")).toBeInTheDocument();
       expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    });
+  });
+
+  // See the header → "Changed `src`".
+  describe("props changing while mounted", () => {
+    const FIRST_SRC = "https://example.com/first.jpg";
+    const SECOND_SRC = "https://example.com/second.jpg";
+
+    function cover(src: string) {
+      return <LazyCover src={src} alt="book" fallback={fallbackDiv()} />;
+    }
+
+    it("renders an img for a new src after the previous one failed", () => {
+      const { rerender } = render(cover(FIRST_SRC));
+      fireEvent.error(screen.getByRole("img"));
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+      rerender(cover(SECOND_SRC));
+
+      expect(screen.getByRole("img")).toHaveAttribute("src", SECOND_SRC);
+      expect(screen.queryByTestId("fallback")).not.toBeInTheDocument();
+    });
+
+    it("goes back to loading, on a new img, for a new src after the previous one loaded", () => {
+      const { container, rerender } = render(cover(FIRST_SRC));
+      const firstImg = screen.getByRole("img");
+      fireEvent.load(firstImg);
+      expect(placeholderIn(container)).toBeNull();
+
+      rerender(cover(SECOND_SRC));
+
+      const secondImg = screen.getByRole("img");
+      expect(secondImg).not.toBe(firstImg);
+      expect(secondImg).toHaveAttribute("src", SECOND_SRC);
+      expect(secondImg).toHaveClass("opacity-0");
+      expect(placeholderIn(container)).not.toBeNull();
+    });
+
+    it("keeps the loaded img when only alt, className and fallback change", () => {
+      const { container, rerender } = render(cover(FIRST_SRC));
+      const img = screen.getByRole("img");
+      fireEvent.load(img);
+
+      rerender(
+        <LazyCover
+          src={FIRST_SRC}
+          alt="renamed"
+          className="other-size"
+          fallback={<span>another fallback</span>}
+        />,
+      );
+
+      expect(screen.getByRole("img")).toBe(img);
+      expect(img).toHaveAttribute("alt", "renamed");
+      expect(img).toHaveClass("other-size", "opacity-100");
+      expect(placeholderIn(container)).toBeNull();
     });
   });
 

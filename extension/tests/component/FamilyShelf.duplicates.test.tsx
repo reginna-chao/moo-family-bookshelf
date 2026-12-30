@@ -315,6 +315,28 @@ describe("FamilyShelf — a book two members share", () => {
     },
   );
 
+  // The card stays mounted across the switch, so a failed cover must not stick to it.
+  it.each(["切換為網格檢視", "切換為列表檢視"])(
+    "shows the viewer's own cover after Alice's failed to load (%s)",
+    async (layout) => {
+      await renderShelf();
+      const layoutButton = screen.getByRole("button", { name: layout });
+      fireEvent.click(layoutButton);
+      expect(layoutButton).toHaveAttribute("aria-pressed", "true");
+
+      selectView(VIEWS.others);
+      const herCover = screen.getByAltText(HERS.title);
+      expect(herCover).toHaveAttribute("src", HERS.coverUrl);
+      fireEvent.error(herCover);
+      expect(screen.queryByAltText(HERS.title)).not.toBeInTheDocument();
+
+      selectView(VIEWS.own);
+      expect(sharedCards()).toEqual([[MINE.title, "我"]]);
+      const myCover = within(cardOf(MINE.title)).queryByRole("img");
+      expect(myCover?.getAttribute("src")).toBe(MINE.coverUrl);
+    },
+  );
+
   describe("borrowing", () => {
     it("asks Alice at once, by her own copy's title, author and cover", async () => {
       const { createBorrowRequest } = await renderShelf();

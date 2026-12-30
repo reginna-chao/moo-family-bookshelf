@@ -21,6 +21,10 @@ import { LazyCover } from "@/dialog/LazyCover";
  * negative check has a positive companion (the placeholder element exists; the placeholder rule is
  * found) so a renamed selector cannot let it pass vacuously.
  *
+ * Changed `src`: a mounted cover can be given another URL (a family card keyed by `bookId` shows a
+ * different owner's copy when the member filter changes). Each URL starts from "loading" on its own
+ * img; any other prop change keeps the img, or every parent render would reload the cover.
+ *
  * Reading styles.css: the Dialog imports it as `?raw`, which resolves to an EMPTY string under
  * Vitest (see tests/unit/dialog/onboardingStyles.test.ts), so the file is read from disk. The path
  * is resolved from `__dirname`, not `new URL("…", import.meta.url)`, which Vite rewrites into a
@@ -180,6 +184,72 @@ describe("LazyCover", () => {
 
       expect(screen.getByTestId("fallback")).toBeInTheDocument();
       expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    });
+  });
+
+  // See the header → "Changed `src`".
+  describe("props changing while mounted", () => {
+    const FIRST_SRC = "https://example.com/first.jpg";
+    const SECOND_SRC = "https://example.com/second.jpg";
+
+    function cover(src: string) {
+      return (
+        <LazyCover
+          src={src}
+          alt="book"
+          width={40}
+          height={60}
+          fallback={fallbackDiv()}
+        />
+      );
+    }
+
+    it("renders an img for a new src after the previous one failed", () => {
+      const { rerender } = render(cover(FIRST_SRC));
+      fireEvent.error(screen.getByRole("img"));
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+      rerender(cover(SECOND_SRC));
+
+      expect(screen.getByRole("img")).toHaveAttribute("src", SECOND_SRC);
+      expect(screen.queryByTestId("fallback")).not.toBeInTheDocument();
+    });
+
+    it("goes back to loading, on a new img, for a new src after the previous one loaded", () => {
+      const { container, rerender } = render(cover(FIRST_SRC));
+      const firstImg = screen.getByRole("img");
+      fireEvent.load(firstImg);
+      expect(placeholderIn(container)).toBeNull();
+
+      rerender(cover(SECOND_SRC));
+
+      const secondImg = screen.getByRole("img");
+      expect(secondImg).not.toBe(firstImg);
+      expect(secondImg).toHaveAttribute("src", SECOND_SRC);
+      expect(secondImg).not.toHaveClass("moo-lazy-cover__img--loaded");
+      expect(placeholderIn(container)).not.toBeNull();
+    });
+
+    it("keeps the loaded img when only alt, className and fallback change", () => {
+      const { container, rerender } = render(cover(FIRST_SRC));
+      const img = screen.getByRole("img");
+      fireEvent.load(img);
+
+      rerender(
+        <LazyCover
+          src={FIRST_SRC}
+          alt="renamed"
+          width={40}
+          height={60}
+          className="other-size"
+          fallback={<span>another fallback</span>}
+        />,
+      );
+
+      expect(screen.getByRole("img")).toBe(img);
+      expect(img).toHaveAttribute("alt", "renamed");
+      expect(img).toHaveClass("other-size", "moo-lazy-cover__img--loaded");
+      expect(placeholderIn(container)).toBeNull();
     });
   });
 
