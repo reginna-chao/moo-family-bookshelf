@@ -8,24 +8,11 @@ For brand assets (logo, favicon, UI icon, banner, OG image) the designer agent u
 
 ## Prerequisites
 
-- VS Code must be running with the **Pencil extension** installed and enabled.
-- The Pencil extension provides the MCP server automatically via VS Code's `mcp.json`.
-- A `.pen` file should be **open in VS Code** before calling any Pencil MCP tools — the extension activates its WebSocket server only when a `.pen` editor is active.
+- The pen.dev app (or its editor extension) must be running; it provides the `mcp__pencil__*` tools.
+- Before the first design call, `read_skill()`, then `read_skill({ path })` for `pen-schema.md` and `execute.md`. They define the schema and every function named below; where this file and they disagree on tool usage, they win.
 - `.pen` files are encrypted: access them ONLY via `mcp__pencil__*` tools — never `Read` / `Grep` them directly.
-
-### Troubleshooting: WebSocket connection errors
-
-The Pencil MCP server starts instantly, but the VS Code Pencil extension needs time to initialize its WebSocket server. This causes "WebSocket not connected" or "Connection closed" errors immediately after VS Code starts or restarts.
-
-**Recovery steps** (in order):
-
-1. Wait ~10 seconds for the extension to fully initialize, then retry `get_editor_state`.
-2. If it still fails, wait another 10 seconds and retry once more.
-3. If it fails 3 times total, stop and return the blocker to the invoker, with this checklist for the user:
-   - A `.pen` file is open in VS Code (this triggers extension activation).
-   - Pencil extension is enabled (`Ctrl+Shift+X` on Windows / `Cmd+Shift+X` on macOS → search "Pencil" → should show Enabled).
-   - VS Code status bar shows a Pencil indicator.
-   - Try restarting VS Code, then open a `.pen` file, wait 15 seconds, and retry.
+- **Always pass the target's own `uri`.** The app holds documents of other projects and worktrees open at the same time (`get_app_state` lists them); "most recently focused" is not necessarily yours.
+- **Connection errors**: wait ~10 seconds and retry `get_app_state`, up to 3 times. Still failing → follow `designer.md` → "Pencil unreachable" and name the blocker in the return.
 
 ## File Output Convention
 
@@ -41,7 +28,7 @@ The Pencil MCP server starts instantly, but the VS Code Pencil extension needs t
 
 - **Folder naming**: kebab-case, feature-scoped (e.g. `borrow-flow/`, `public-share/`, `verification-pin/`).
 - **File naming**: descriptive kebab-case `.pen` (e.g. `borrow-request.pen`, `public-share-dialog.pen`).
-- **Output**: only `.pen` files — do NOT export PNG / JPEG to the design folder. If a screenshot is needed for a PR description, generate via `get_screenshot` and let the user paste it externally.
+- **Output**: only `.pen` files — do NOT export PNG / JPEG to the design folder. If a screenshot is needed for a PR description, render it with `TakeScreenshot` in `execute` and let the user paste it externally.
 - **Full path examples**:
   - `design/extension/borrow-flow/borrow-request.pen`
   - `design/pwa/login/pin-entry.pen`
@@ -49,19 +36,10 @@ The Pencil MCP server starts instantly, but the VS Code Pencil extension needs t
 
 ### Opening / creating `.pen` files
 
-Pencil MCP operates on the in-memory editor document. File persistence is handled by VS Code's save mechanism (`Ctrl+S` on Windows/Linux, `Cmd+S` on macOS), NOT by MCP tools.
-
-1. **Existing file** — call `open_document("/absolute/path/to/file.pen")` to open it directly.
-2. **New file** — `open_document` cannot create files that don't exist on disk. Workflow:
-   1. Create the target directory: `mkdir -p design/{surface}/{feature-name}/`.
-   2. Seed an empty `.pen` file at the target path:
-      ```bash
-      echo '{"version":"2.10","children":[]}' > design/{surface}/{feature-name}/{name}.pen
-      ```
-   3. Call `open_document` with the **absolute** path to the seeded file — Pencil opens it at the correct path.
-   4. Call `get_editor_state` and verify the active editor path matches the target (NOT `/pencil-new.pen`).
-3. **After design is complete** — remind the user to press the save key combo to persist changes to disk. The file is already at the correct path, no "Save As" needed.
-4. **WebSocket error** — follow the recovery steps in the Prerequisites section above.
+1. `mkdir -p design/{surface}/{feature-name}/` inside the boundary the invoker named (the worktree, when there is one).
+2. `open_document({ uri: "file:///<absolute path>/{name}.pen" })` — it opens an existing file, or creates it at that path. Never seed the file by hand.
+3. Confirm the returned uri is the target path and pass it to every later call.
+4. `save({ uri })` at the end of the round, then confirm the file is on disk with `ls`.
 
 ## Core Principles
 
@@ -94,13 +72,13 @@ Use `Read` / `Grep` on real source code to ground the mockup:
 - `pwa/src/` — mobile-first counterparts.
 - `site/index.html` — landing page visual style.
 
-If shared design tokens are added to a `.pen` file via `set_variables` (e.g. `--color-primary`, spacing scale), check first with `get_variables` and reuse.
+If shared design tokens are added to a `.pen` file with `SetVariables` (e.g. `--color-primary`, spacing scale), check first with `Print(GetVariables())` and reuse.
 
 ### Step 3: Create the mockup with Pencil
 
-Use the Pencil MCP tools to build the mockup:
+Build the mockup with `execute` snippets (the functions below are called inside the snippet):
 
-1. **`batch_design`** — create frames, components, and layout elements. Match the surface's actual frame:
+1. **`Insert` / `Copy` / `Update`** — create frames, components, and layout elements. Match the surface's actual frame:
 
    | Surface                                    | Frame size guidance                                                       |
    | ------------------------------------------ | ------------------------------------------------------------------------- |
@@ -109,9 +87,9 @@ Use the Pencil MCP tools to build the mockup:
    | PWA mobile                                 | 360 / 390 px wide (iPhone-class), portrait                                |
    | Landing site                               | 1280 / 1440 px wide hero + scroll sections                                |
 
-2. **`get_screenshot`** — render a preview to verify the layout looks correct.
+2. **`TakeScreenshot([frameId], "detail")`** — render a preview to verify the layout looks correct.
 
-3. **`snapshot_layout`** — check for overlapping elements or alignment issues.
+3. **`Get(frameId, (n, c) => c.problems && Print(n.name, c.problems))`** — check for clipping and layout problems.
 
 ### Step 4: Design the relevant states
 
@@ -136,14 +114,14 @@ Add text annotations near the mockup explaining:
 
 ### Step 6: Return for review
 
-Use `get_screenshot` to render the final mockup and return it with these review questions for the invoker to relay:
+Render the final mockup with `TakeScreenshot`, then return the document uri, the frame names and ids with these review questions for the invoker to relay:
 
 1. Layout 是否符合預期？
 2. 有沒有缺少的欄位或操作？
 3. 互動行為是否正確？
 4. 有沒有遺漏的狀態（empty / loading / error / 權限不足）？
 
-When re-dispatched with the user's feedback, refine with `batch_design` (update / replace operations) — one round per dispatch.
+When re-dispatched with the user's feedback, refine with `execute` (`Update` / `Replace`) — one round per dispatch.
 
 ## Design System Reference
 
@@ -165,27 +143,18 @@ This project does NOT use MUI / Chakra / Ant. The "design system" is Tailwind ut
 
 The feature's UI work provides the requirements. Create the mockup in Pencil and return:
 
-1. A screenshot of the mockup (via `get_screenshot`).
+1. The document uri with the frame names and ids, so the invoker can show the screenshots.
 2. Annotation notes to relay to the user.
 3. Component mapping recommendations for implementation (reuse vs new).
 4. Any open UX questions that need user decision before coding starts.
 
 ## When the designer agent is dispatched directly for a mockup
 
-1. Call `get_editor_state` to check if a `.pen` file is already open.
-2. If no editor is active, or the active file is not the target:
-   - Determine the target path: if the request specifies a `.pen` path, use it; otherwise derive from `<surface> <feature-name>` → `design/{surface}/{feature-name}/{name}.pen`. If surface is unclear, pick the most likely one and record the choice under Open UX Questions.
-   - If the `.pen` file does not exist on disk, create it:
-     ```bash
-     mkdir -p design/{surface}/{feature-name}/
-     echo '{"version":"2.10","children":[]}' > design/{surface}/{feature-name}/{name}.pen
-     ```
-   - Call `open_document` with the **absolute** path.
-   - Call `get_editor_state` and verify the path matches — if it shows `/pencil-new.pen`, the seed file was not recognized; report it in your return summary.
-3. If `get_editor_state` fails with a WebSocket error, follow the recovery steps in Prerequisites (open a `.pen` file, wait ~10 s, retry up to 3 times).
-4. If the request does not say what to design, stop and return that as an Open UX Question.
-5. Follow the full process above.
-6. After design is complete, put this reminder for the user in your return summary: **「請按 Ctrl+S（Windows）/ Cmd+S（macOS）儲存設計檔」**.
+1. Determine the target path: if the request specifies a `.pen` path, use it; otherwise derive `design/{surface}/{feature-name}/{name}.pen`. If surface is unclear, pick the most likely one and record the choice under Open UX Questions.
+2. Open or create it as in "Opening / creating `.pen` files" above.
+3. If the request does not say what to design, stop and return that as an Open UX Question.
+4. Follow the full process above.
+5. State in your return summary whether `save` succeeded.
 
 ## Rules
 
