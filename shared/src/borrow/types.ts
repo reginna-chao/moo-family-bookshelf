@@ -32,3 +32,21 @@ export interface CreateBorrowPayload {
   bookCoverUrl: string;
   ownerId: string;
 }
+
+/** Payload for creating several borrow requests at once. */
+export interface CreateBorrowBatchPayload {
+  items: CreateBorrowPayload[];
+}
+
+/** One book of a batch the server did not accept; `code` is a borrow-create error code. */
+export interface BorrowBatchRejection {
+  bookId: string;
+  ownerId: string;
+  code: string;
+}
+
+/** Reply to a batch: a partly accepted batch is a success too. */
+export interface BorrowBatchResult {
+  created: BorrowRequest[];
+  rejected: BorrowBatchRejection[];
+}

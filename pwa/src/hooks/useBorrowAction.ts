@@ -39,7 +39,7 @@ const NO_BORROW_FAILURE: BorrowFailure = { text: "", attempt: 0 };
 
 /** 繁體中文 for a rejected borrow create; a non-`ApiError` has no `code` and gets the generic copy. No
  *  synthesized-error passthrough, on purpose: .claude/rules/frontend.md → Extension ↔ PWA twins. */
-function borrowFailureText(error: unknown): string {
+export function borrowFailureText(error: unknown): string {
   return buildBorrowFailureText(
     error instanceof ApiError ? error.code : undefined,
   );

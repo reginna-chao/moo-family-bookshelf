@@ -39,7 +39,7 @@ export interface Env {
   RATE_LIMIT_30_PER_MIN?: RateLimit;
   /** 10 req/min: per-IP public tier + per-userId `borrow-create`. */
   RATE_LIMIT_10_PER_MIN?: RateLimit;
-  /** 3 req/min: per-IP sensitive tier, both buckets (onboarding + lookup). */
+  /** 3 req/min: per-IP sensitive tier, both buckets (onboarding + lookup) + per-userId `borrow-batch`. */
   RATE_LIMIT_3_PER_MIN?: RateLimit;
 
   /** The verification gate's two hourly attempt budgets, one object per budget; used only by

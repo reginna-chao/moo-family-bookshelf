@@ -39,7 +39,7 @@ const NO_BORROW_FAILURE: BorrowFailure = { text: "", attempt: 0 };
 
 /** 繁體中文 for a rejected borrow create; a non-`ApiError` has no `code` and gets the generic copy. A
  *  `synthesized` auth-recovery throttle passes through: docs/architecture.md → 借閱失敗文案只接受錯誤代碼. */
-function borrowFailureText(error: unknown): string {
+export function borrowFailureText(error: unknown): string {
   if (!(error instanceof ApiError)) return buildBorrowFailureText(undefined);
   const mapped = buildBorrowFailureText(error.code);
   if (error.synthesized && error.code === AUTH_REFRESH_RATE_LIMITED) {

@@ -4,6 +4,8 @@ import { CategoryFilter } from "./CategoryDropdown";
 import { ViewModeToggle } from "./ViewModeToggle";
 import { BookSortDropdown } from "./BookSortDropdown";
 import { ShelfGroupingToggle } from "./ShelfGroupingToggle";
+import { useShelfSelectControl } from "./ShelfSelectContext";
+import { ShelfSelectToggle } from "./ShelfSelectToggle";
 import type { ShelfGrouping } from "moo-family-bookshelf-shared/familyShelf/series";
 import type { BookSortMode } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import type { MemberBooks } from "./FamilyDataContext";
@@ -66,11 +68,25 @@ export function FamilyShelfToolbar({
   onViewModeChange,
 }: FamilyShelfToolbarProps) {
   const bySeries = grouping === "series";
+  const select = useShelfSelectControl();
   return (
     <>
       <div className="moo-toolbar__heading-row">
         <h3 className="moo-toolbar__heading">家庭開放書櫃</h3>
-        <ShelfGroupingToggle grouping={grouping} onChange={onGroupingChange} />
+        <div className="moo-shelf-select-group">
+          {select?.canSelect && (
+            <ShelfSelectToggle
+              selecting={select.selecting}
+              onSelectingToggle={select.onSelectingToggle}
+              toggleRef={select.toggleRef}
+            />
+          )}
+          <ShelfGroupingToggle
+            grouping={grouping}
+            onChange={onGroupingChange}
+            disabled={select?.selecting === true}
+          />
+        </div>
       </div>
 
       <div className="moo-toolbar__row">

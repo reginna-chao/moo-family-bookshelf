@@ -1,9 +1,11 @@
-/** The borrow-request calls of `ApiClient`, split out of `client.ts` for its line ceiling; the client
- *  keeps its three method names and delegates here. Must not import `./client`: the client imports it. */
+/** The borrow-request calls of `ApiClient`, split out of `client.ts` for its line ceiling; its own
+ *  methods delegate here, `createBatch` is called as `borrow.createBatch`. Must not import `./client`. */
 
 import { sanitizeRecord } from "moo-family-bookshelf-shared/api/safeText";
 import { sanitizeBorrowRequestText } from "moo-family-bookshelf-shared/api/entityText";
+import { sanitizeBorrowBatchResult } from "moo-family-bookshelf-shared/borrow/batchValidation";
 import type {
+  BorrowBatchResult,
   BorrowRequest,
   BorrowStatus,
   CreateBorrowPayload,
@@ -18,12 +20,17 @@ export interface BorrowRequestApi {
     familyId: string,
     payload: CreateBorrowPayload,
   ): Promise<BorrowRequest>;
+  /** Several requests in one call; a server without the route answers 404 `NOT_FOUND`. */
+  createBatch(
+    familyId: string,
+    items: CreateBorrowPayload[],
+  ): Promise<BorrowBatchResult>;
   /** `{ fresh: true }` never reuses a read of the list that was already under way. */
   list(familyId: string, opts?: GetOptions): Promise<BorrowRequest[]>;
   updateStatus(requestId: string, status: BorrowStatus): Promise<BorrowRequest>;
 }
 
-/** Bind the three borrow requests to an `ApiClient`'s HTTP verbs. */
+/** Bind the four borrow requests to an `ApiClient`'s HTTP verbs. */
 export function borrowRequestApi(
   http: Pick<HttpVerbs, "get" | "post" | "patch">,
 ): BorrowRequestApi {
@@ -34,6 +41,13 @@ export function borrowRequestApi(
         payload,
       );
       return sanitizeRecord(unwrap(res), sanitizeBorrowRequestText);
+    },
+    async createBatch(familyId, items) {
+      const res = await http.post<unknown>(
+        `/api/family/${familyId}/borrow/batch`,
+        { items },
+      );
+      return sanitizeBorrowBatchResult(unwrap(res));
     },
     // Read as `unknown` until `sanitizeBorrowRequests` checks it; `unwrap` runs first, owning the
     // envelope contract (`ApiError` on `error`, `EMPTY_RESPONSE` on missing data).

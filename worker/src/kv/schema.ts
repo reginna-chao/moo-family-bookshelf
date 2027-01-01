@@ -102,7 +102,9 @@ export { BORROW_HISTORY_KEEP } from "moo-family-bookshelf-shared/borrow/history"
 /**
  * How many PENDING borrow requests ONE borrower may have open in a family at a
  * time. Enforced at the create boundary (`409 TOO_MANY_PENDING_REQUESTS` in
- * `routes/borrow.ts`), never by eviction.
+ * `routes/borrow.ts`; per item, as a `rejected` code, in
+ * `routes/borrowBatch.ts`), never by eviction. Defined in
+ * `shared/src/borrow/limits.ts`, because the clients check it before sending.
  *
  * PENDING records are deliberately exempt from {@link BORROW_HISTORY_KEEP} —
  * evicting one would strand a request the owner still has to answer — so they
@@ -116,7 +118,7 @@ export { BORROW_HISTORY_KEEP } from "moo-family-bookshelf-shared/borrow/history"
  * one required the owner's explicit approval and represents a book actually out
  * on loan.
  */
-export const BORROW_MAX_PENDING_PER_BORROWER = 20;
+export { BORROW_MAX_PENDING_PER_BORROWER } from "moo-family-bookshelf-shared/borrow/limits";
 
 /**
  * `borrowedbooks:{userId}` — real ids of the books this account has borrowed,
@@ -197,7 +199,7 @@ export type RawFamilyRecord = Omit<Partial<FamilyRecord>, "members"> & {
 
 /** Find a member by userId in the members array. */
 export function findMember(
-  members: FamilyMember[],
+  members: readonly FamilyMember[],
   userId: string,
 ): FamilyMember | undefined {
   return members.find((m) => m.userId === userId);
@@ -472,7 +474,7 @@ export const PUSH_SUBSCRIPTION_MAX_AGE_SEC = 30 * 24 * 60 * 60;
  *   over-capped list of short or 15-digit ids (the other list small or
  *   absent), which stays under 256KB.
  */
-export const MAX_FAMILY_PREF_ENTRIES = 3000;
+export { FAMILY_PREF_MAX_ENTRIES as MAX_FAMILY_PREF_ENTRIES } from "moo-family-bookshelf-shared/familyShelf/prefLimits";
 
 /**
  * Longest bookId accepted in a familyShelfPrefs ref `"{ownerId}:{bookId}"`

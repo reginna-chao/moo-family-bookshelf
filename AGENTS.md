@@ -27,10 +27,10 @@ moo-family-bookshelf/
 │   │   ├── account/            # Email shape rule shared by the Extension scraper / cookie parser and the PWA login form
 │   │   ├── api/                # Wire types (BoolFlag / envelope / family / personal-books / public-shelf / verify records) + endpoint URL validation + sync-code @host classification + backend data-field runtime coercion + member / bookshelf / personal-books / public-shelf / verify-method payload validation + issued-credential check (auth token / expiry) + the shared envelope reader + hex-id assertion + the already-deleted account error code + account-settings values and guards (auto-sync interval / floating-icon size) + the account-settings record, its response validation, the shared `accountSettings` requests and their copy + the `/api/version` fetch + the sharing of concurrent GETs (`inflightGets.ts`) + the book's series fields (all three or none) and the PUT-books size cap
 │   │   ├── async/              # Serial write queue (one write at a time, minimum gap, optional timeout), used by the Extension's account-settings writes and all public-shelf writes
-│   │   ├── borrow/             # Borrow wire types + borrow-list payload validation + borrow-request failure copy (error code → 繁中 string) + borrow-history cap and its UI hints + the borrowed-books request with its response validation + the 借閱中 / 借閱過 mark rules and labels + the member can-lend map
+│   │   ├── borrow/             # Borrow wire types + borrow-list payload validation + borrow-request failure copy (error code → 繁中 string) + borrow-history cap and its UI hints + the borrowed-books request with its response validation + the 借閱中 / 借閱過 mark rules and labels + the member can-lend map + the borrow limits the Worker shares (`limits.ts`) + the batch-borrow reply validation and copy
 │   │   ├── config/             # Readmoo host/selector config, report links
 │   │   ├── crypto/             # deriveUserId / sha256Hex + sync code encode/decode
-│   │   ├── familyShelf/        # Family-shelf sort, merging of duplicate books, series grouping + series-card covers, update tracking, pref refs + pref-sync controller
+│   │   ├── familyShelf/        # Family-shelf sort, merging of duplicate books, series grouping + series-card covers, update tracking, pref refs + pref-sync controller + multi-select batch rules (`batchActions.ts`) + hidden / favorites count limits (`prefLimits.ts`)
 │   │   ├── hostNote/           # SyncCodeHostNote copy (join / verify / onboarding lead-ins)
 │   │   ├── icons/              # Inline brand SVG paths
 │   │   ├── invite/             # Invite message templates
@@ -278,7 +278,7 @@ Family membership is the gate for all features. Without a family, only onboardin
 
 ## API Endpoints
 
-This table is compared against the routes the Worker actually registers by `worker/tests/unit/agentsApiTable.test.ts` (method + path; one row more or fewer fails CI). Descriptions of the 39 `createRoute` rows are each route's `summary` and are not checked; the four Meta rows come from `worker/src/index.ts`.
+This table is compared against the routes the Worker actually registers by `worker/tests/unit/agentsApiTable.test.ts` (method + path; one row more or fewer fails CI). Descriptions of the 40 `createRoute` rows are each route's `summary` and are not checked; the four Meta rows come from `worker/src/index.ts`.
 
 ### Authentication
 
@@ -348,11 +348,12 @@ This table is compared against the routes the Worker actually registers by `work
 
 ### Borrow
 
-| Method  | Path                     | Description                  |
-| ------- | ------------------------ | ---------------------------- |
-| `POST`  | `/api/family/:id/borrow` | Create a borrow request      |
-| `GET`   | `/api/family/:id/borrow` | List family borrow requests  |
-| `PATCH` | `/api/borrow/:requestId` | Update borrow request status |
+| Method  | Path                           | Description                            |
+| ------- | ------------------------------ | -------------------------------------- |
+| `POST`  | `/api/family/:id/borrow`       | Create a borrow request                |
+| `POST`  | `/api/family/:id/borrow/batch` | Create several borrow requests at once |
+| `GET`   | `/api/family/:id/borrow`       | List family borrow requests            |
+| `PATCH` | `/api/borrow/:requestId`       | Update borrow request status           |
 
 ### Meta
 

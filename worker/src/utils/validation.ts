@@ -141,7 +141,8 @@ export function sanitizeExpectedLastUpdated(value: unknown): string | null {
 }
 
 /**
- * Upper bounds for the free-text fields of `POST /api/family/:id/borrow`,
+ * Upper bounds for the free-text fields of `POST /api/family/:id/borrow` (and
+ * of each item of its `/batch` twin; both use `services/borrowCreate.ts`),
  * checked at the handler boundary alongside the string-type guard (a format
  * error must not reach the rate-limit charge).
  *
@@ -164,7 +165,7 @@ export function sanitizeExpectedLastUpdated(value: unknown): string | null {
  * route rejects as too long — a narrower borrow cap made such books
  * unborrowable.
  */
-export const BORROW_BOOK_ID_MAX_LENGTH = 200;
+export { BORROW_BOOK_ID_MAX_LENGTH } from "moo-family-bookshelf-shared/borrow/limits";
 export const BORROW_BOOK_TITLE_MAX_LENGTH = BOOK_TITLE_MAX_LENGTH;
 export const BORROW_BOOK_AUTHOR_MAX_LENGTH = BOOK_AUTHOR_MAX_LENGTH;
 /**

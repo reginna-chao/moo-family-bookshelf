@@ -96,7 +96,7 @@ const BINDING_BY_LIMIT: ReadonlyMap<number, RateLimitBindingName> = new Map([
   [30, "RATE_LIMIT_30_PER_MIN"],
   // 10/min — per-IP public tier, per-userId `borrow-create`, `verify-burst`, `verify-stepup-burst`
   [10, "RATE_LIMIT_10_PER_MIN"],
-  // 3/min — per-IP sensitive tier, BOTH buckets (onboarding + lookup)
+  // 3/min — per-IP sensitive tier, BOTH buckets (onboarding + lookup), per-userId `borrow-batch`
   [3, "RATE_LIMIT_3_PER_MIN"],
 ] as const);
 

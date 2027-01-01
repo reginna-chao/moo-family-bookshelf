@@ -444,7 +444,7 @@ export class ApiClient {
   // --- Borrow Requests (v1.1.0) ---
 
   /** The requests themselves live in `./borrowRequestApi`; the methods below keep their names. */
-  private readonly borrow = borrowRequestApi(
+  readonly borrow = borrowRequestApi(
     {
       get: <T>(path: string) => this.get<T>(path),
       post: <T>(path: string, body?: unknown) => this.post<T>(path, body),

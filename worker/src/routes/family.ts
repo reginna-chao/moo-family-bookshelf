@@ -65,6 +65,7 @@ import {
   deletionStartedDuring,
   settleDeletionForAdmission,
 } from "../services/accountDeletion";
+import { settleDepartedMember } from "../services/borrowDeparture";
 import {
   settleDepartingBorrower,
   type BorrowDepartureSettlement,
@@ -707,6 +708,7 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
         await selfLeaveTokenKeys(c, callerId, targetUserId),
       );
     }
+    await settleAfterDeparture(c, familyId, targetUserId);
     return jsonError(c, 404, "MEMBER_NOT_FOUND", "目標使用者不是家庭成員");
   }
 
@@ -785,6 +787,7 @@ familyRoutes.openapi(removeMemberRoute, async (c) => {
     );
   }
 
+  await settleAfterDeparture(c, familyId, targetUserId);
   return c.json({ data: record });
 });
 
@@ -1693,6 +1696,18 @@ function rememberLeaverLoans(
     const own = records.filter((r) => r.borrowerId === leaverId);
     runInBackground(c, rememberLoans(c.env.KV, familyId, own));
   };
+}
+
+/** A removal's last step, after the pointer delete: settle what a borrow write of theirs still added. Fail-open; the
+ *  removal has taken effect. Pairing: docs/architecture.md → 借閱請求的狀態與結算. */
+async function settleAfterDeparture(
+  c: Context<{ Bindings: Env }>,
+  familyId: string,
+  userId: string,
+): Promise<void> {
+  await settleDepartedMember(c.env.KV, familyId, userId, (task) =>
+    runInBackground(c, task),
+  );
 }
 
 /** End a departing member's access: delete `member:{userId}`, revoke every token (plus `alsoKeys`) and drop a

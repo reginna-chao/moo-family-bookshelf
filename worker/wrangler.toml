@@ -61,7 +61,8 @@ name = "RATE_LIMIT_10_PER_MIN"
 namespace_id = "1003"
 simple = { limit = 10, period = 60 }
 
-# 3/min — per-IP sensitive tier, both buckets (onboarding + auth lookup)
+# 3/min — per-IP sensitive tier, both buckets (onboarding + auth lookup) +
+# per-userId "borrow-batch"
 [[ratelimits]]
 name = "RATE_LIMIT_3_PER_MIN"
 namespace_id = "1004"
@@ -133,7 +134,8 @@ name = "RATE_LIMIT_10_PER_MIN"
 namespace_id = "2003"
 simple = { limit = 10, period = 60 }
 
-# 3/min — per-IP sensitive tier, both buckets (onboarding + auth lookup)
+# 3/min — per-IP sensitive tier, both buckets (onboarding + auth lookup) +
+# per-userId "borrow-batch"
 [[env.production.ratelimits]]
 name = "RATE_LIMIT_3_PER_MIN"
 namespace_id = "2004"

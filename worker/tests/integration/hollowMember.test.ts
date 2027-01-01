@@ -989,9 +989,13 @@ describe("owner rules need ownerId AND a listing (#222 INFO-2 / INFO-4)", () => 
       expect(ops.getKeys()).toContain(kvKeys.member(USER1));
     });
 
-    it("an UNLISTED caller named by ownerId in a multi-member family → 404 MEMBER_NOT_FOUND, stray pointer + token deleted, no tombstone", async () => {
+    it("an UNLISTED caller named by ownerId in a multi-member family → 404 MEMBER_NOT_FOUND, stray pointer + token deleted, their pending request cancelled, no tombstone", async () => {
       const ctx = await seedTwoMemberFamily();
       await makeUser1UnlistedOwnerOfThree(ctx);
+      const indexBefore = await kv.get<BorrowRequest[]>(
+        kvKeys.borrowsByFamily(ctx.familyId),
+        "json",
+      );
 
       const ops = watchKvOps(kv);
       const res = await request(
@@ -1002,18 +1006,38 @@ describe("owner rules need ownerId AND a listing (#222 INFO-2 / INFO-4)", () => 
       );
 
       await expectError(res, 404, "MEMBER_NOT_FOUND");
-      // Exactly the stray-pointer cleanup (#213 convergence): no tombstone
-      // (a self-leave is never a kick), no family write, no dissolve.
-      // The deletes run in parallel; only the index order (#431) is a rule.
+      // The stray-pointer cleanup (#213) and the borrow settlement: no tombstone, no family
+      // write, no dissolve. The deletes run in parallel; only the index order (#431) is a rule.
       const trail = ops.writeTrail();
       expect([...trail].sort()).toEqual(
         [
           `delete ${kvKeys.member(USER1)}`,
           `delete ${kvKeys.otp(USER1)}`,
           ...(await revokeAllTrailEntries(USER1, [ctx.ownerToken])),
+          `put ${kvKeys.borrowsByFamily(ctx.familyId)}`,
         ].sort(),
       );
       expectRevokeIndexOrder(trail, USER1);
+      // After the pointer delete: USER2's request for USER1's book is cancelled in place.
+      // It stays listed with its pointer, because it is USER2's record.
+      expect(trail.at(-1)).toBe(`put ${kvKeys.borrowsByFamily(ctx.familyId)}`);
+      const [before] = indexBefore ?? [];
+      expect(before).toMatchObject({
+        requestId: ctx.requestId,
+        borrowerId: USER2,
+        ownerId: USER1,
+        status: BorrowStatus.PENDING,
+      });
+      expect(
+        await kv.get(kvKeys.borrowsByFamily(ctx.familyId), "json"),
+      ).toEqual([
+        {
+          ...before,
+          status: BorrowStatus.CANCELLED,
+          updatedAt: expect.any(String),
+        },
+      ]);
+      expect(await kv.get(kvKeys.borrow(ctx.requestId))).not.toBeNull();
       expect(await kv.get(kvKeys.member(USER1))).toBeNull();
       expect(await tokenOwner(kv, ctx.ownerToken)).toBeNull();
       expect(await kv.get(kvKeys.kicked(ctx.familyId, USER1))).toBeNull();

@@ -74,6 +74,17 @@
  *    case asserts the familyId appears nowhere in the call, serialized with
  *    the Error's `message` and `stack` expanded, beside the exact payload.
  *
+ * writeBorrowIndexAsMember: the write a listed member's request makes. It first
+ * settles the records of everyone the given member list does not name, by the
+ * rules of `planBorrowSettlement` (tests/unit/borrowSettlement.test.ts), then
+ * follows the same write order and fail-open cleanup as `writeBorrowIndex`.
+ * `GONE` is the unlisted user. `null` in place of the list means there is no
+ * family record to compare with, so nobody is settled.
+ *  - One write deletes at most `MAX_SETTLED_POINTER_DELETES` pointers of settled
+ *    records, the first ones in index order. All settled records leave the index
+ *    and are returned, whatever their number. The trim's own deletes are not
+ *    part of that number. Past it, one log line gives the two counts only.
+ *
  * settleDepartingBorrower: two steps in one call — CANCEL every PENDING request
  * the departing member is either side of, then PURGE from the index every
  * TERMINAL record they BORROWED — the just-cancelled ones included — and delete
@@ -121,19 +132,23 @@ import { createMockKV } from "../helpers/mockKv";
 import { watchKvOps } from "../helpers/kvOps";
 import {
   BORROW_HISTORY_KEEP,
+  BoolFlag,
   BorrowStatus,
   kvKeys,
   type BorrowPointer,
   type BorrowRequest,
+  type FamilyMember,
 } from "../../src/kv/schema";
 import {
   deleteBorrowIndex,
+  MAX_SETTLED_POINTER_DELETES,
   isLegacyBorrowIndex,
   readBorrowIndex,
   readBorrowPointer,
   settleDepartingBorrower,
   trimBorrowIndex,
   writeBorrowIndex,
+  writeBorrowIndexAsMember,
 } from "../../src/services/borrowIndex";
 import { isValidFamilyId } from "../../src/utils/validation";
 import { USER1, USER2, USER3 } from "../helpers/ids";
@@ -222,6 +237,17 @@ async function seedLegacyIndex(records: BorrowRequest[]): Promise<void> {
     await kv.put(kvKeys.borrow(record.requestId), JSON.stringify(record));
   }
   await kv.put(kvKeys.borrowsByFamily(FAMILY_ID), JSON.stringify(ids(records)));
+}
+
+/** Refuse every index put; every other write goes through. */
+function refuseIndexPut(): void {
+  const put = kv.put.bind(kv);
+  vi.spyOn(kv, "put").mockImplementation(async (key, value, options) => {
+    if (key === kvKeys.borrowsByFamily(FAMILY_ID)) {
+      throw new Error("KV PUT failed: 503 Service Unavailable");
+    }
+    await put(key, value, options);
+  });
 }
 
 /** The raw stored index, unparsed — so its SHAPE can be asserted. */
@@ -687,6 +713,23 @@ describe("writeBorrowIndex", () => {
     expect(ids(stored ?? [])).toEqual(ids(requests.slice(1)));
   });
 
+  it("rejects and issues no delete when the index put is refused", async () => {
+    const requests = makeRecords(
+      BORROW_HISTORY_KEEP + 1,
+      BorrowStatus.RETURNED,
+    );
+    await seedIndex(requests);
+    refuseIndexPut();
+    const ops = watchKvOps(kv);
+
+    await expect(writeBorrowIndex(kv, FAMILY_ID, requests)).rejects.toThrow(
+      "KV PUT failed",
+    );
+
+    expect(ops.putKeys()).toEqual([kvKeys.borrowsByFamily(FAMILY_ID)]);
+    expect(ops.deleteKeys()).toEqual([]);
+  });
+
   it("deletes one pointer per evicted record", async () => {
     const requests = makeRecords(
       BORROW_HISTORY_KEEP + 5,
@@ -791,6 +834,354 @@ describe("writeBorrowIndex", () => {
     // The legacy `borrow:{id}` values are left alone — they become stale copies
     // that no reader consults, but their EXISTENCE is now the pointer.
     expect(await readBorrowPointer(kv, records[0].requestId)).toBe(FAMILY_ID);
+  });
+});
+
+// --- writeBorrowIndexAsMember (settle the unlisted, then write) ---
+// See the header → "writeBorrowIndexAsMember".
+
+describe("writeBorrowIndexAsMember", () => {
+  /** No longer on the member list. */
+  const GONE = USER3;
+  const INDEX_KEY = kvKeys.borrowsByFamily(FAMILY_ID);
+  const LISTED: FamilyMember[] = [USER1, USER2].map((userId) => ({
+    userId,
+    displayName: "Member",
+    canLend: BoolFlag.TRUE,
+  }));
+
+  /** USER1's LENT, then GONE's RETURNED and PENDING, then USER1's RETURNED. */
+  const mixed = () => [
+    makeRecord(0, { status: BorrowStatus.LENT }),
+    makeRecord(1, { borrowerId: GONE, status: BorrowStatus.RETURNED }),
+    makeRecord(2, { borrowerId: GONE }),
+    makeRecord(3, { status: BorrowStatus.RETURNED }),
+  ];
+
+  it("puts the index once, then deletes only the pointers of the records it removed", async () => {
+    const records = mixed();
+    await seedIndex(records);
+    const ops = watchKvOps(kv);
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      records,
+      LISTED,
+    );
+
+    expect(ops.getKeys()).toEqual([]);
+    expect(ops.writeTrail()).toEqual([
+      `put ${INDEX_KEY}`,
+      `delete ${kvKeys.borrow(records[1].requestId)}`,
+      `delete ${kvKeys.borrow(records[2].requestId)}`,
+    ]);
+    expect(await storedIndex()).toEqual([records[0], records[3]]);
+    expect(ids(dropped)).toEqual([records[1].requestId, records[2].requestId]);
+  });
+
+  it("rejects and issues no delete when the index put is refused", async () => {
+    const records = mixed();
+    await seedIndex(records);
+    refuseIndexPut();
+    const ops = watchKvOps(kv);
+
+    await expect(
+      writeBorrowIndexAsMember(kv, FAMILY_ID, records, LISTED),
+    ).rejects.toThrow("KV PUT failed");
+
+    expect(ops.putKeys()).toEqual([INDEX_KEY]);
+    expect(ops.deleteKeys()).toEqual([]);
+    expect(await storedIndex()).toEqual(records);
+  });
+
+  it("writes what it was given, and deletes nothing, when everyone is listed", async () => {
+    const records = makeRecords(3, BorrowStatus.RETURNED);
+    const ops = watchKvOps(kv);
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      records,
+      LISTED,
+    );
+
+    expect(dropped).toEqual([]);
+    expect(ops.writeTrail()).toEqual([`put ${INDEX_KEY}`]);
+    expect(await storedIndex()).toEqual(records);
+  });
+
+  it("settles nobody when there is no member list", async () => {
+    const records = mixed();
+    const ops = watchKvOps(kv);
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      records,
+      null,
+    );
+
+    expect(dropped).toEqual([]);
+    expect(ops.writeTrail()).toEqual([`put ${INDEX_KEY}`]);
+    expect(await storedIndex()).toEqual(records);
+  });
+
+  it("still resolves when a removed record's pointer delete rejects, and logs no familyId", async () => {
+    const records = mixed();
+    await seedIndex(records);
+    const failingKey = kvKeys.borrow(records[1].requestId);
+    const realDelete = kv.delete.bind(kv);
+    vi.spyOn(kv, "delete").mockImplementation(async (key: string) => {
+      if (key === failingKey) {
+        throw new Error(
+          `KV DELETE failed: 503 Service Unavailable ${key} ${FAMILY_ID} ${GONE}`,
+        );
+      }
+      await realDelete(key);
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await writeBorrowIndexAsMember(kv, FAMILY_ID, records, LISTED);
+
+    expect(await storedIndex()).toEqual([records[0], records[3]]);
+    expect(await kv.get(kvKeys.borrow(records[2].requestId))).toBeNull();
+    // The exact payload: the random requestId and a summary, no family or user id.
+    expect(errorSpy.mock.calls).toEqual([
+      [
+        "BORROW_POINTER_DELETE_FAILED",
+        {
+          requestId: records[1].requestId,
+          err: { name: "Error", kvOp: "DELETE", kvStatus: 503 },
+        },
+      ],
+    ]);
+  });
+
+  it("returns what the trim dropped together with what it removed, each pointer deleted", async () => {
+    const own = makeRecordsFor(
+      BORROWER_A,
+      BORROW_HISTORY_KEEP + 1,
+      BorrowStatus.RETURNED,
+      0,
+    );
+    const gone = makeRecord(900, {
+      borrowerId: GONE,
+      status: BorrowStatus.RETURNED,
+    });
+    await seedIndex([...own, gone]);
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      [...own, gone],
+      LISTED,
+    );
+
+    expect(ids(dropped).sort()).toEqual(ids([own[0], gone]).sort());
+    expect(await storedIndex()).toEqual(own.slice(1));
+    for (const record of [own[0], gone]) {
+      expect(await kv.get(kvKeys.borrow(record.requestId))).toBeNull();
+    }
+  });
+
+  it("does not count a removed record against a listed borrower's history", async () => {
+    const own = makeRecordsFor(
+      BORROWER_A,
+      BORROW_HISTORY_KEEP,
+      BorrowStatus.RETURNED,
+      0,
+    );
+    const gone = makeRecordsFor(GONE, 10, BorrowStatus.RETURNED, 900);
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      [...gone, ...own],
+      LISTED,
+    );
+
+    expect(ids(dropped)).toEqual(ids(gone));
+    expect(await storedIndex()).toEqual(own);
+  });
+
+  it("counts a request it cancelled towards its listed borrower's history", async () => {
+    const own = makeRecordsFor(
+      BORROWER_A,
+      BORROW_HISTORY_KEEP,
+      BorrowStatus.RETURNED,
+      0,
+    );
+    const asked = makeRecord(900, { ownerId: GONE });
+
+    const { dropped } = await writeBorrowIndexAsMember(
+      kv,
+      FAMILY_ID,
+      [asked, ...own],
+      LISTED,
+    );
+
+    expect(ids(dropped)).toEqual([own[0].requestId]);
+    expect(await storedIndex()).toEqual([
+      {
+        ...asked,
+        status: BorrowStatus.CANCELLED,
+        updatedAt: expect.any(String),
+      },
+      ...own.slice(1),
+    ]);
+  });
+
+  describe("the number of pointers one write deletes", () => {
+    const MAX = MAX_SETTLED_POINTER_DELETES;
+    const CAPPED = "BORROW_POINTER_DELETE_CAPPED";
+    const goneRecords = (count: number) =>
+      makeRecordsFor(GONE, count, BorrowStatus.PENDING, 1000);
+    const pointers = (records: BorrowRequest[]) =>
+      ids(records).map((id) => kvKeys.borrow(id));
+
+    /** The ids of `records` whose pointer still exists; `list` would page at 1,000 keys. */
+    const withPointer = async (records: BorrowRequest[]) => {
+      const values = await Promise.all(pointers(records).map((k) => kv.get(k)));
+      return ids(records.filter((_, i) => values[i] !== null));
+    };
+
+    let errorLog: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("is every settled record's up to the cap, with no log", async () => {
+      const settled = goneRecords(MAX);
+      const ops = watchKvOps(kv);
+
+      const { dropped } = await writeBorrowIndexAsMember(
+        kv,
+        FAMILY_ID,
+        settled,
+        LISTED,
+      );
+
+      expect(ops.deleteKeys()).toEqual(pointers(settled));
+      expect(ids(dropped)).toEqual(ids(settled));
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    it.each([{ count: MAX + 1 }, { count: 1500 }])(
+      "is the cap's for $count settled records, the first ones in index order",
+      async ({ count }) => {
+        expect(count).toBeGreaterThan(MAX);
+        const settled = goneRecords(count);
+        const stays = makeRecord(0, { status: BorrowStatus.LENT });
+        const records = [settled[0], stays, ...settled.slice(1)];
+        await seedIndex(records);
+        const ops = watchKvOps(kv);
+
+        const { dropped } = await writeBorrowIndexAsMember(
+          kv,
+          FAMILY_ID,
+          records,
+          LISTED,
+        );
+
+        expect(ops.deleteKeys()).toEqual(pointers(settled.slice(0, MAX)));
+        expect(await withPointer(records)).toEqual(
+          ids([stays, ...settled.slice(MAX)]),
+        );
+        expect(await storedIndex()).toEqual([stays]);
+        expect(ids(dropped)).toEqual(ids(settled));
+        // The whole line: two counts and nothing that names a record, a user or the family.
+        expect(errorLog.mock.calls).toEqual([
+          [CAPPED, { settled: count, deleted: MAX }],
+        ]);
+      },
+    );
+
+    it("does not include what the trim drops in the same write", async () => {
+      const own = makeRecordsFor(
+        BORROWER_A,
+        BORROW_HISTORY_KEEP + 1,
+        BorrowStatus.RETURNED,
+        0,
+      );
+      const settled = goneRecords(MAX + 1);
+      const ops = watchKvOps(kv);
+
+      const { dropped } = await writeBorrowIndexAsMember(
+        kv,
+        FAMILY_ID,
+        [...own, ...settled],
+        LISTED,
+      );
+
+      expect(ops.deleteKeys().sort()).toEqual(
+        pointers([own[0], ...settled.slice(0, MAX)]).sort(),
+      );
+      expect(ids(dropped).sort()).toEqual(ids([own[0], ...settled]).sort());
+      expect(errorLog.mock.calls).toEqual([
+        [CAPPED, { settled: MAX + 1, deleted: MAX }],
+      ]);
+    });
+
+    it("includes a delete that fails, which is logged while the others go on", async () => {
+      const settled = goneRecords(MAX + 1);
+      await seedIndex(settled);
+      const failing = settled[0];
+      const realDelete = kv.delete.bind(kv);
+      const deletes = vi
+        .spyOn(kv, "delete")
+        .mockImplementation(async (key: string) => {
+          if (key === kvKeys.borrow(failing.requestId)) {
+            throw new Error(`KV DELETE failed: 503 Service Unavailable ${key}`);
+          }
+          await realDelete(key);
+        });
+
+      const { dropped } = await writeBorrowIndexAsMember(
+        kv,
+        FAMILY_ID,
+        settled,
+        LISTED,
+      );
+
+      expect(ids(dropped)).toEqual(ids(settled));
+      expect(deletes).toHaveBeenCalledTimes(MAX);
+      expect(await withPointer(settled)).toEqual(ids([failing, settled[MAX]]));
+      expect(errorLog.mock.calls).toEqual([
+        [CAPPED, { settled: MAX + 1, deleted: MAX }],
+        [
+          "BORROW_POINTER_DELETE_FAILED",
+          {
+            requestId: failing.requestId,
+            err: { name: "Error", kvOp: "DELETE", kvStatus: 503 },
+          },
+        ],
+      ]);
+    });
+
+    it("is none, with no log, when there is no member list", async () => {
+      const records = goneRecords(MAX + 1);
+      const ops = watchKvOps(kv);
+
+      await writeBorrowIndexAsMember(kv, FAMILY_ID, records, null);
+
+      expect(ops.deleteKeys()).toEqual([]);
+      expect(await storedIndex()).toEqual(records);
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+  });
+
+  it("migrates a legacy index: the stored value is the remaining records", async () => {
+    const records = mixed();
+    await seedLegacyIndex(records);
+    const read = await readBorrowIndex(kv, FAMILY_ID);
+    expect(read.legacy).toBe(true);
+
+    await writeBorrowIndexAsMember(kv, FAMILY_ID, read.requests, LISTED);
+
+    expect(await storedIndex()).toEqual([records[0], records[3]]);
+    expect(await readBorrowPointer(kv, records[0].requestId)).toBe(FAMILY_ID);
+    expect(await readBorrowPointer(kv, records[1].requestId)).toBeNull();
   });
 });
 

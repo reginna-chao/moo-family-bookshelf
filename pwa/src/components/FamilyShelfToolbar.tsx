@@ -3,6 +3,7 @@ import { ViewModeToggle } from "@/components/ViewModeToggle";
 import { BookSortDropdown } from "@/components/BookSortDropdown";
 import { MemberDropdown } from "@/components/MemberDropdown";
 import { ShelfGroupingToggle } from "@/components/ShelfGroupingToggle";
+import { ShelfSelectToggle } from "@/components/ShelfSelectToggle";
 import type { ShelfGrouping } from "moo-family-bookshelf-shared/familyShelf/series";
 import type { BookSortMode } from "moo-family-bookshelf-shared/familyShelf/sortBooks";
 import type { MemberBooks } from "@/hooks/useFamilyData";
@@ -10,6 +11,7 @@ import {
   type BookWithMember,
   type MemberFilterValue,
 } from "@/hooks/useFamilyShelfBooks";
+import { useShelfSelectControl } from "@/hooks/ShelfSelectContext";
 
 type ViewMode = "grid" | "row";
 
@@ -57,11 +59,25 @@ export function FamilyShelfToolbar({
   hiddenCount,
   hiddenRefs,
 }: FamilyShelfToolbarProps) {
+  const select = useShelfSelectControl();
   return (
     <>
       <div className="flex items-center justify-between gap-2 mb-3">
         <h2 className="text-xl font-bold text-gray-900">家庭開放書櫃</h2>
-        <ShelfGroupingToggle grouping={grouping} onChange={onGroupingChange} />
+        <div className="flex flex-shrink-0 items-center gap-2">
+          {select?.canSelect && (
+            <ShelfSelectToggle
+              selecting={select.selecting}
+              onToggle={select.onSelectingToggle}
+              buttonRef={select.toggleRef}
+            />
+          )}
+          <ShelfGroupingToggle
+            grouping={grouping}
+            onChange={onGroupingChange}
+            disabled={select?.selecting === true}
+          />
+        </div>
       </div>
 
       <div className="flex gap-2 mb-3">
