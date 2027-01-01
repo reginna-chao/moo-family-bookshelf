@@ -208,6 +208,22 @@ const TWINS: TwinPair[] = [
       "Series grouping and cover choice already live in shared/src/familyShelf/series.ts; these twins hold the order of search, sort, paging and grouping, and when an open series closes, so a drift makes one app count or page the shelf differently, or lose the keyboard focus after a series closes. Apply the same edit to both files.",
   },
   {
+    what: "the family-shelf selection hook",
+    extension: "extension/src/dialog/useShelfSelection.ts",
+    pwa: "pwa/src/hooks/useShelfSelection.ts",
+    marker: "export function useShelfSelection<",
+    stake:
+      "It decides which ticked books a batch action covers; a drift lets one app act on books that are off screen, or forget ticks the other keeps. Apply the same edit to both files.",
+  },
+  {
+    what: "the family-shelf select context",
+    extension: "extension/src/dialog/ShelfSelectContext.ts",
+    pwa: "pwa/src/hooks/ShelfSelectContext.ts",
+    marker: "export const ShelfSelectContext",
+    stake:
+      "It hands the 多選 switch to the toolbar and the series header; a drift lets one app offer the switch where nothing can be ticked. Apply the same edit to both files.",
+  },
+  {
     what: "the sync-code @host test fixtures",
     extension: "extension/tests/helpers/syncCodeHostFixtures.ts",
     pwa: "pwa/tests/helpers/syncCodeHostFixtures.ts",

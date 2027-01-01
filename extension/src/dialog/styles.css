@@ -838,8 +838,9 @@
 }
 
 .moo-tab-panels {
+  --moo-tab-panels-pad: 16px;
   margin-bottom: 16px;
-  padding: 16px;
+  padding: var(--moo-tab-panels-pad);
   overflow-y: auto;
   flex: 1;
   min-height: 0;
@@ -2407,6 +2408,357 @@
   background: var(--moo-success-bg);
   color: var(--moo-success);
   opacity: 1;
+}
+
+/* ── Family shelf multi-select ────────────────────────────────────────── */
+
+/* 「多選」 beside the grouping switch or the view-mode toggle. */
+.moo-shelf-select-group {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* At rest it looks like the unselected half of the grouping switch beside it. */
+.moo-shelf-select-toggle {
+  --moo-btn-color: var(--moo-text-muted);
+  --moo-btn-border-color: var(--moo-border);
+  --moo-btn-hover-color: var(--moo-primary);
+  --moo-btn-hover-border-color: var(--moo-primary);
+}
+
+.moo-shelf-select-toggle:not(.moo-segmented__item--active) {
+  font-weight: 400;
+}
+
+/* In an open series it matches the back button and the view-mode toggle. */
+.moo-series-detail__bar .moo-shelf-select-toggle {
+  height: 32px;
+}
+
+/* >= 767px */
+@media screen and (min-width: 47.9375rem) {
+  .moo-series-detail__bar .moo-shelf-select-toggle {
+    height: 40px;
+  }
+}
+
+/* No hover or focus fill on a switch that cannot be pressed. */
+.moo-grouping-toggle__btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.moo-shelf-select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin-bottom: 8px;
+  padding: 4px;
+  color: var(--moo-text-strong);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.moo-shelf-select-checkbox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--moo-primary);
+  cursor: pointer;
+}
+
+.moo-shelf-select-checkbox:focus-visible {
+  outline: none;
+  box-shadow: var(--moo-input-focus-boxshadow);
+}
+
+/* White square behind the checkbox, so it shows on any cover. */
+.moo-shelf-select-box {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--moo-surface);
+}
+
+.moo-shelf-select-box--card {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.moo-shelf-select-card,
+.moo-shelf-select-row {
+  cursor: pointer;
+}
+
+/* An outline moves nothing; two classes, to win over the :focus-within `outline: none`. */
+.moo-book-card.moo-shelf-select-card--selected {
+  outline: 2px solid var(--moo-primary);
+  outline-offset: -1px;
+}
+
+.moo-book-row.moo-shelf-select-row--selected {
+  border-radius: var(--moo-global-border-radius);
+  outline: 2px solid var(--moo-primary);
+  outline-offset: -2px;
+}
+
+.moo-shelf-select-row__controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.moo-shelf-select-inert {
+  opacity: 0.4;
+}
+
+/* z-index: above the cards and the sticky notices, below the toolbar's menus (50) and the modals. */
+.moo-shelf-action-bar {
+  position: sticky;
+  /* Sticky insets start inside the scroll container's padding: `bottom: 0` would leave it showing
+     below the bar. The margin covers the end of the scroll. */
+  bottom: calc(-1 * var(--moo-tab-panels-pad, 0px));
+  margin-bottom: calc(-1 * var(--moo-tab-panels-pad, 0px));
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--moo-surface);
+  border-top: 1px solid var(--moo-border);
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
+  border-radius: 0 0 var(--moo-global-border-radius)
+    var(--moo-global-border-radius);
+}
+
+.moo-shelf-action-bar__count {
+  font-size: 13px;
+  color: var(--moo-text-slate600);
+  font-weight: 500;
+}
+
+.moo-shelf-action-menu {
+  position: relative;
+}
+
+.moo-shelf-action-menu__trigger[aria-expanded="true"] {
+  box-shadow: 0 0 0 3px var(--moo-primary-strong);
+}
+
+/* Not portaled: opens upward from its trigger. */
+.moo-shelf-action-menu__panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 180px;
+  background: var(--moo-surface);
+  border: 1px solid var(--moo-border);
+  border-radius: var(--moo-global-border-radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+
+.moo-shelf-action-menu__panel--wide {
+  width: 236px;
+}
+
+/* Built on .moo-category__option (the filter dropdown's row): only the disabled look is added. */
+.moo-shelf-action-menu .moo-shelf-action-menu__item:disabled {
+  background-color: transparent;
+  color: var(--moo-text-faint);
+  cursor: not-allowed;
+}
+
+.moo-shelf-action-menu__reason {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--moo-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.moo-shelf-action-menu__separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--moo-border);
+}
+
+/* Sticky like .moo-borrow-failed-notice: an action is usually taken deep in a long shelf. */
+.moo-batch-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: var(--moo-global-border-radius);
+  border: 1px solid transparent;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.moo-batch-notice--success {
+  background: var(--moo-success-bg);
+  color: #166534;
+}
+
+.moo-batch-notice--warning {
+  border-color: var(--moo-warn-border-soft);
+  background: var(--moo-warn-bg);
+  color: var(--moo-warn-text);
+}
+
+/* Confirm window: the header and the buttons stay put, the lists between them scroll. */
+.moo-batch-borrow {
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  max-width: calc(100% - 32px);
+  max-height: 80vh;
+  overflow: hidden;
+  border-radius: var(--moo-panel-border-radius);
+  background: var(--moo-surface);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+/* Focused by script on open and while sending; the controls inside keep their own rings. */
+.moo-batch-borrow:focus {
+  outline: none;
+}
+
+.moo-batch-borrow__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 20px 12px;
+}
+
+.moo-batch-borrow__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 20px 16px;
+}
+
+.moo-batch-borrow__heading {
+  margin: 0 0 8px;
+  color: var(--moo-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.moo-batch-borrow__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.moo-batch-borrow__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.moo-batch-borrow__cover {
+  flex-shrink: 0;
+  width: 40px;
+  height: 60px;
+  border-radius: 4px;
+}
+
+.moo-batch-borrow__cover-fallback {
+  flex-shrink: 0;
+  width: 40px;
+  height: 60px;
+  border-radius: 4px;
+  background: var(--moo-surface-alt);
+}
+
+.moo-batch-borrow__info {
+  flex: 1;
+  min-width: 0;
+}
+
+/* At most two lines; the whole title is in the `title` attribute. */
+.moo-batch-borrow__title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  color: var(--moo-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.moo-batch-borrow__author {
+  overflow-wrap: anywhere;
+  color: var(--moo-text-muted);
+  font-size: 12px;
+}
+
+.moo-batch-borrow__owner {
+  max-width: 40%;
+  padding: 1px 6px;
+  border-radius: var(--moo-global-border-radius);
+  background: var(--moo-primary-bg);
+  color: var(--moo-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.moo-batch-borrow__skipped {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: var(--moo-global-border-radius);
+  background: var(--moo-surface-alt);
+}
+
+.moo-batch-borrow__skipped-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.moo-batch-borrow__reason {
+  flex-shrink: 0;
+  color: var(--moo-text-muted);
+  font-size: 12px;
+}
+
+.moo-batch-borrow__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--moo-border);
+}
+
+.moo-batch-borrow__error {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--moo-danger-bg);
+  color: var(--moo-danger);
+  font-size: 13px;
 }
 
 /* ── BorrowTab ────────────────────────────────────────────────────────── */

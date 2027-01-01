@@ -18,6 +18,9 @@ const BORROW_PILL_COLOR: Record<BorrowMark, string> = {
   borrowed: "bg-gray-200 text-gray-700",
 };
 
+const ROW_CLASS =
+  "flex items-center gap-3 py-3 border-b border-gray-100 no-underline text-inherit";
+
 export interface FamilyBookRowProps {
   book: BookWithMember;
   showBorrowButton?: boolean;
@@ -31,6 +34,8 @@ export interface FamilyBookRowProps {
   isFavorite?: boolean;
   /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle?: () => void;
+  /** Multi-select is on: a press anywhere ticks the book instead of opening or acting on it. */
+  selection?: { selected: boolean; onToggle: () => void };
 }
 
 export function FamilyBookRow({
@@ -42,6 +47,7 @@ export function FamilyBookRow({
   hideActionLabel,
   isFavorite = false,
   onFavoriteToggle,
+  selection,
 }: FamilyBookRowProps) {
   const handleBorrow = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -54,13 +60,8 @@ export function FamilyBookRow({
     menuItems.push({ label: hideActionLabel, onSelect: onHideToggle });
   }
 
-  return (
-    <a
-      href={safeBookUrl(book.readmooUrl) || undefined}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex items-center gap-3 py-3 border-b border-gray-100 no-underline text-inherit"
-    >
+  const details = (
+    <>
       <div className="relative flex-shrink-0">
         {/* Another member's cover comes from the server; filter it before it
             becomes an `<img src>` — LazyCover renders the fallback on "". */}
@@ -106,6 +107,10 @@ export function FamilyBookRow({
           {ownerNames(book.owners)}
         </span>
       </div>
+    </>
+  );
+  const actions = (
+    <>
       {showBorrowButton && (
         <button
           type="button"
@@ -128,6 +133,50 @@ export function FamilyBookRow({
           />
         </span>
       )}
+    </>
+  );
+
+  if (selection) {
+    // The buttons send or toggle on click, and not every environment honours `inert`: catch the
+    // press before it reaches them, so it ticks the book once and does nothing else.
+    const handleActionsCapture = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      selection.onToggle();
+    };
+    return (
+      <div
+        onClick={selection.onToggle}
+        className={`${ROW_CLASS} cursor-pointer px-2 ${selection.selected ? "rounded-lg ring-2 ring-inset ring-blue-600" : ""}`}
+      >
+        <input
+          type="checkbox"
+          aria-label={`選取 ${book.title}`}
+          checked={selection.selected}
+          onChange={selection.onToggle}
+          onClick={(e) => e.stopPropagation()}
+          className="h-6 w-6 flex-shrink-0 cursor-pointer rounded bg-white accent-blue-600"
+        />
+        {details}
+        <div
+          inert
+          onClickCapture={handleActionsCapture}
+          className="flex flex-shrink-0 items-center gap-3 opacity-40"
+        >
+          {actions}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={safeBookUrl(book.readmooUrl) || undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={ROW_CLASS}
+    >
+      {details}
+      {actions}
       {menuItems.length > 0 && (
         <span className="flex-shrink-0">
           <OverflowMenu items={menuItems} />

@@ -337,7 +337,7 @@ export class ApiClient {
   // --- Borrow Requests (v1.1.0) ---
 
   /** The requests themselves live in `./borrowRequestApi`; the methods below keep their names. */
-  private readonly borrow = borrowRequestApi(this.http);
+  readonly borrow = borrowRequestApi(this.http);
 
   createBorrowRequest(familyId: string, payload: CreateBorrowPayload) {
     return this.borrow.create(familyId, payload);

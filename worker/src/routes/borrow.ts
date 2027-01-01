@@ -1,12 +1,10 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
-import { isAllowedCoverUrl } from "moo-family-bookshelf-shared/config/readmoo";
+import type { Context } from "hono";
 import type { Env } from "../utils/env";
 import {
-  BoolFlag,
   BorrowStatus,
   BORROW_MAX_PENDING_PER_BORROWER,
   type BorrowRequest,
-  type FamilyMember,
   normalizeFamilyRecord,
   findMember,
 } from "../kv/schema";
@@ -21,16 +19,17 @@ import { runInBackground } from "../utils/background";
 import {
   readBorrowIndex,
   readBorrowPointer,
-  writeBorrowIndex,
+  writeBorrowIndexAsMember,
   writeBorrowPointer,
 } from "../services/borrowIndex";
 import {
-  isValidUserId,
-  BORROW_BOOK_ID_MAX_LENGTH,
-  BORROW_BOOK_TITLE_MAX_LENGTH,
-  BORROW_BOOK_AUTHOR_MAX_LENGTH,
-  BORROW_COVER_URL_MAX_LENGTH,
-} from "../utils/validation";
+  isMemberLendingEnabled,
+  parseBorrowItem,
+} from "../services/borrowCreate";
+import {
+  hasWriterLeft,
+  settleDepartedWriter,
+} from "../services/borrowDeparture";
 import { getAuthenticatedUserId } from "../middleware/auth";
 import { enforcePerUserRateLimit } from "../middleware/rateLimit";
 import { defaultHook, jsonRes } from "../utils/openapi";
@@ -38,19 +37,6 @@ import { jsonError, type ErrorBody } from "../utils/errors";
 import { FamilyIdParam, RequestIdParam } from "../schemas/common";
 
 export const borrowRoutes = new OpenAPIHono<{ Bindings: Env }>({ defaultHook });
-
-/** Check if a member has lending enabled (treat missing/undefined as TRUE for backward compat). */
-function isMemberLendingEnabled(member: FamilyMember): boolean {
-  return member.canLend !== BoolFlag.FALSE;
-}
-
-/** Classify the optional `bookCoverUrl` like `sanitizeVerifySecret()`: absent / null / "" ⇒ "", other
- *  non-string ⇒ null (400 INVALID_FIELDS), else verbatim. See .claude/rules/backend.md → API Design. */
-function normalizeBookCoverUrl(value: unknown): string | null {
-  if (value === undefined || value === null || value === "") return "";
-  if (typeof value !== "string") return null;
-  return value;
-}
 
 // --- Route definitions ---
 
@@ -113,6 +99,28 @@ const updateBorrowRoute = createRoute({
 
 // --- Handlers ---
 
+/** The `403 NOT_FAMILY_MEMBER`: one builder, so the check after a write answers exactly like the one before it. */
+function notFamilyMemberResponse(c: Context<{ Bindings: Env }>) {
+  return jsonError(
+    c,
+    403,
+    "NOT_FAMILY_MEMBER",
+    "You are not a member of this family",
+  );
+}
+
+/** After the index write, before any notification: a caller who has left by now gets the 403 at once and their
+ *  records settled in the background; `null` = still a member. docs/architecture.md → 借閱請求的狀態與結算. */
+async function refuseDepartedWriter(
+  c: Context<{ Bindings: Env }>,
+  familyId: string,
+  userId: string,
+): Promise<ReturnType<typeof notFamilyMemberResponse> | null> {
+  if (!(await hasWriterLeft(c.env.KV, familyId, userId))) return null;
+  runInBackground(c, settleDepartedWriter(c.env.KV, familyId, userId));
+  return notFamilyMemberResponse(c);
+}
+
 // POST /api/family/:id/borrow — create borrow request
 borrowRoutes.openapi(createBorrowRoute, async (c) => {
   // Format already enforced by FamilyIdParam (400 INVALID_FAMILY_ID).
@@ -123,81 +131,17 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
     return jsonError(c, 401, "UNAUTHORIZED", "Authentication required");
   }
 
-  // Raw parsed-JSON shape: `bookAuthor` / `bookCoverUrl` accept "" and are told apart from a
-  // wrong-type value by the guards below, so they are typed `unknown` here.
-  let body: {
-    bookId?: string;
-    bookTitle?: string;
-    bookAuthor?: unknown;
-    bookCoverUrl?: unknown;
-    ownerId?: string;
-  } | null;
+  let body: unknown;
   try {
     body = await c.req.json();
   } catch {
     return jsonError(c, 400, "INVALID_JSON", "Request body must be valid JSON");
   }
 
-  // `bookAuthor` must be present but may be "" (no author on Readmoo); a non-string falls to INVALID_FIELDS.
-  // Rationale: .claude/rules/backend.md → API Design (`bookAuthor` bullet).
-  if (
-    !body?.bookId ||
-    !body.bookTitle ||
-    body.bookAuthor === undefined ||
-    body.bookAuthor === null ||
-    !body.ownerId
-  ) {
-    return jsonError(
-      c,
-      400,
-      "MISSING_FIELDS",
-      "bookId, bookTitle, bookAuthor, and ownerId are required",
-    );
-  }
-
-  // A supplied cover of the wrong type is a format error in the same guard slot, so INVALID_FIELDS keeps
-  // precedence over INVALID_USER_ID / INVALID_COVER_URL. `null` here = "wrong type", not "no cover".
-  const bookCoverUrl = normalizeBookCoverUrl(body.bookCoverUrl);
-
-  // Type AND length in one guard slot, before the charge: every record sits in ONE index value the whole
-  // family reads. Rationale: .claude/rules/backend.md → KV Key Patterns (borrow index).
-  if (
-    typeof body.bookId !== "string" ||
-    typeof body.bookTitle !== "string" ||
-    typeof body.bookAuthor !== "string" ||
-    typeof body.ownerId !== "string" ||
-    bookCoverUrl === null ||
-    body.bookId.length > BORROW_BOOK_ID_MAX_LENGTH ||
-    body.bookTitle.length > BORROW_BOOK_TITLE_MAX_LENGTH ||
-    body.bookAuthor.length > BORROW_BOOK_AUTHOR_MAX_LENGTH ||
-    bookCoverUrl.length > BORROW_COVER_URL_MAX_LENGTH
-  ) {
-    return jsonError(
-      c,
-      400,
-      "INVALID_FIELDS",
-      "All fields must be strings within length limits",
-    );
-  }
-
-  if (!isValidUserId(body.ownerId)) {
-    return jsonError(c, 400, "INVALID_USER_ID", "ownerId format is invalid");
-  }
-
-  // Anti-tracking-beacon whitelist for every NON-EMPTY cover, before the charge ("" = no renderable
-  // cover). Rationale: .claude/rules/backend.md → API Design (`bookCoverUrl` bullet).
-  if (bookCoverUrl !== "" && !isAllowedCoverUrl(bookCoverUrl)) {
-    return jsonError(
-      c,
-      400,
-      "INVALID_COVER_URL",
-      "bookCoverUrl must be an https URL on a Readmoo host",
-    );
-  }
-
-  // Capture validated fields into locals (narrows types for the rest of the handler)
-  const bookId = body.bookId;
-  const ownerId = body.ownerId;
+  // Every format check (cover whitelist included) runs before the charge.
+  const parsed = parseBorrowItem(body);
+  if (!parsed.ok) return jsonError(c, 400, parsed.code, parsed.message);
+  const { bookId, bookTitle, bookAuthor, bookCoverUrl, ownerId } = parsed.item;
 
   // Per-user rate limit
   const rateLimitResponse = await enforcePerUserRateLimit(c, {
@@ -227,12 +171,7 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
 
   // Verify caller is a family member
   if (!callerActive) {
-    return jsonError(
-      c,
-      403,
-      "NOT_FAMILY_MEMBER",
-      "You are not a member of this family",
-    );
+    return notFamilyMemberResponse(c);
   }
 
   // DISTINCT codes for the two owner rejections — never re-merge them.
@@ -321,9 +260,8 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
     borrowerName: borrowerMember.displayName,
     ownerId,
     bookId,
-    bookTitle: body.bookTitle,
-    bookAuthor: body.bookAuthor,
-    // Normalized above: "" when no cover was supplied, never undefined/null.
+    bookTitle,
+    bookAuthor,
     bookCoverUrl,
     status: BorrowStatus.PENDING,
     createdAt: now,
@@ -334,13 +272,18 @@ borrowRoutes.openapi(createBorrowRoute, async (c) => {
   // orphan pointer, never a PENDING ghost. Rationale: .claude/rules/backend.md → KV Key Patterns.
   await writeBorrowPointer(c.env.KV, requestId, familyId);
 
-  const { dropped } = await writeBorrowIndex(c.env.KV, familyId, [
-    ...requests,
-    borrowRequest,
-  ]);
+  const { dropped } = await writeBorrowIndexAsMember(
+    c.env.KV,
+    familyId,
+    [...requests, borrowRequest],
+    family.members,
+  );
 
-  // The trim can drop finished loans the lasting list does not hold yet.
+  // What left the index may hold finished loans the lasting list does not have yet.
   runInBackground(c, rememberLoans(c.env.KV, familyId, dropped));
+
+  const departed = await refuseDepartedWriter(c, familyId, userId);
+  if (departed) return departed;
 
   // After the write, outside the response: a push failure never changes it.
   runInBackground(c, notifyBorrowEvent(c.env, ownerId, "borrow-request"));
@@ -376,12 +319,7 @@ borrowRoutes.openapi(listBorrowRoute, async (c) => {
   // ACTIVE membership, not the list alone (#222): a kicked member re-listed by
   // a stale full-record write keeps no pointer and must not read the index.
   if (!(await isActiveMember(c.env.KV, familyId, userId, family.members))) {
-    return jsonError(
-      c,
-      403,
-      "NOT_FAMILY_MEMBER",
-      "You are not a member of this family",
-    );
+    return notFamilyMemberResponse(c);
   }
 
   // READ-ONLY, legacy string[] index included: migration is write-path only (services/borrowIndex.ts).
@@ -461,16 +399,13 @@ borrowRoutes.openapi(updateBorrowRoute, async (c) => {
 
   // Party identity must not outlive membership (#159): ACTIVE members only while the family exists; a
   // missing family is the orphan path. See docs/architecture.md → 借閱請求的狀態與結算.
-  if (rawFamily !== null) {
-    const family = normalizeFamilyRecord(rawFamily);
-    if (!(await isActiveMember(c.env.KV, familyId, userId, family.members))) {
-      return jsonError(
-        c,
-        403,
-        "NOT_FAMILY_MEMBER",
-        "You are not a member of this family",
-      );
-    }
+  const members =
+    rawFamily === null ? null : normalizeFamilyRecord(rawFamily).members;
+  if (
+    members !== null &&
+    !(await isActiveMember(c.env.KV, familyId, userId, members))
+  ) {
+    return notFamilyMemberResponse(c);
   }
 
   // Validate caller is either borrower or owner
@@ -504,9 +439,14 @@ borrowRoutes.openapi(updateBorrowRoute, async (c) => {
   borrowRequest.status = targetStatus as BorrowStatus;
   borrowRequest.updatedAt = new Date().toISOString();
 
-  // ONE write (the index; the pointer holds only `familyId`). The trim may evict this borrower's older
-  // terminal records, never this one (newest `updatedAt`).
-  const { dropped } = await writeBorrowIndex(c.env.KV, familyId, requests);
+  // ONE index write. The trim keeps this record: only requests this write cancels can be newer, and a
+  // borrower's pending cap is under the 50 kept. Finished with an unlisted borrower ⇒ it leaves the index.
+  const { dropped } = await writeBorrowIndexAsMember(
+    c.env.KV,
+    familyId,
+    requests,
+    members,
+  );
 
   // LENT hands over ALL of this borrower's records, which also backfills loans older than the list or missed earlier.
   const lentRecords =
@@ -517,6 +457,12 @@ borrowRoutes.openapi(updateBorrowRoute, async (c) => {
     c,
     rememberLoans(c.env.KV, familyId, [...lentRecords, ...dropped]),
   );
+
+  // Only while the family exists: the orphan path has no membership to lose.
+  if (members !== null) {
+    const departed = await refuseDepartedWriter(c, familyId, userId);
+    if (departed) return departed;
+  }
 
   // LENT / REJECTED tell the borrower; CANCELLED / RETURNED send nothing.
   const notifyType = borrowNotifyTypeForStatus(borrowRequest.status);

@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import type { Env } from "../utils/env";
 import {
   BoolFlag,
@@ -24,6 +25,7 @@ import {
 } from "../services/publicShelf";
 import { enforceCurrentSecret } from "../services/verification";
 import { readCurrentSecretBody } from "../services/currentSecretStepUp";
+import { settleDepartedMember } from "../services/borrowDeparture";
 import { settleDepartingBorrower } from "../services/borrowIndex";
 import { rememberLoans } from "../services/borrowedBooks";
 import { nextRemovedUnsharedBookIds } from "../services/removedUnsharedBooks";
@@ -1003,6 +1005,7 @@ userRoutes.openapi(deleteUserRoute, async (c) => {
   );
   if (stepUpResponse) return stepUpResponse;
 
+  let settledFamilyId: string | null = null;
   if (familyId) {
     const raw = await getFamilyRecord(c.env.KV, familyId);
 
@@ -1038,22 +1041,8 @@ userRoutes.openapi(deleteUserRoute, async (c) => {
         } else {
           // Borrow settlement as in family.ts's removal, but FAIL-OPEN: an account deletion has no
           // "nothing happened" answer. Rationale: .claude/rules/backend.md → KV Key Patterns (borrow index).
-          try {
-            const { dropped } = await settleDepartingBorrower(
-              c.env.KV,
-              familyId,
-              userId,
-            );
-            // Trimmed records of those who stay; the account being deleted gets no list written back.
-            runInBackground(
-              c,
-              rememberLoans(c.env.KV, familyId, dropped, { exclude: userId }),
-            );
-          } catch (err) {
-            console.error("BORROW_CLEANUP_FAILED", {
-              err: summarizeErrorForLog(err),
-            });
-          }
+          await settleBeforeAccountDeletion(c, familyId, userId);
+          settledFamilyId = familyId;
 
           // Write the list back only when the caller was listed: an unchanged put is pointless and can
           // clobber a concurrent write (no CAS on `family:{id}`).
@@ -1083,5 +1072,39 @@ userRoutes.openapi(deleteUserRoute, async (c) => {
     presentedHash: presented.presentedHash,
   });
 
+  // Again now that the pointer is gone, for a borrow write that landed in between. Pairing:
+  // docs/architecture.md → 借閱請求的狀態與結算.
+  if (settledFamilyId !== null) {
+    await settleDepartedMember(
+      c.env.KV,
+      settledFamilyId,
+      userId,
+      (task) => runInBackground(c, task),
+      { exclude: userId },
+    );
+  }
+
   return c.json({ data: { ok: true } });
 });
+
+/** The FIRST, fail-open borrow settlement of an account deletion; no retry, the one after the teardown covers it.
+ *  Trimmed records of those who stay are remembered; the deleted account gets no list written back. */
+async function settleBeforeAccountDeletion(
+  c: Context<{ Bindings: Env }>,
+  familyId: string,
+  userId: string,
+): Promise<void> {
+  try {
+    const { dropped } = await settleDepartingBorrower(
+      c.env.KV,
+      familyId,
+      userId,
+    );
+    runInBackground(
+      c,
+      rememberLoans(c.env.KV, familyId, dropped, { exclude: userId }),
+    );
+  } catch (err) {
+    console.error("BORROW_CLEANUP_FAILED", { err: summarizeErrorForLog(err) });
+  }
+}

@@ -17,6 +17,7 @@ import { userBorrowedBooksRoutes } from "./routes/userBorrowedBooks";
 import { familyRoutes } from "./routes/family";
 import { bookshelfRoutes } from "./routes/bookshelf";
 import { borrowRoutes } from "./routes/borrow";
+import { borrowBatchRoutes } from "./routes/borrowBatch";
 import { authRoutes } from "./routes/auth";
 import { verifyRoutes } from "./routes/verify";
 import { publicShelfRoutes, publicQueryRoutes } from "./routes/publicShelf";
@@ -173,6 +174,7 @@ app.route("/api/family", familyRoutes);
 app.route("/api/auth", authRoutes);
 app.route("/api", bookshelfRoutes);
 app.route("/api", borrowRoutes);
+app.route("/api", borrowBatchRoutes);
 app.route("/api", publicQueryRoutes);
 
 // 404 fallback

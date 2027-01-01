@@ -29,6 +29,11 @@ export interface FamilyBookListProps {
   /** Toggle the favorite state of one owner's copy. */
   onToggleFavorite: (ownerId: string, bookId: string) => void;
   onLoadMore: () => void;
+  /** Multi-select is on: every card shows a checkbox. */
+  selection?: {
+    isSelected: (bookId: string) => boolean;
+    onToggle: (bookId: string) => void;
+  };
 }
 
 /** Family-shelf book list (PWA): grid/row layout, empty message, load-more. */
@@ -49,6 +54,7 @@ export function FamilyBookList({
   isFavorite,
   onToggleFavorite,
   onLoadMore,
+  selection,
 }: FamilyBookListProps) {
   if (books.length === 0) {
     return (
@@ -85,6 +91,10 @@ export function FamilyBookList({
         copiesToToggle(owners, isOwnerFavorite, !favorited).forEach((ownerId) =>
           onToggleFavorite(ownerId, bookId),
         ),
+      selection: selection && {
+        selected: selection.isSelected(bookId),
+        onToggle: () => selection.onToggle(bookId),
+      },
     };
     if (viewMode === "row") {
       return <FamilyBookRow key={bookId} {...shared} />;

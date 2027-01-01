@@ -3,6 +3,8 @@ import type { ShelfGrouping } from "moo-family-bookshelf-shared/familyShelf/seri
 export interface ShelfGroupingToggleProps {
   grouping: ShelfGrouping;
   onChange: (grouping: ShelfGrouping) => void;
+  /** Multi-select keeps the shelf on the list the ticks belong to. */
+  disabled?: boolean;
 }
 
 const OPTIONS: readonly {
@@ -18,6 +20,7 @@ const OPTIONS: readonly {
 export function ShelfGroupingToggle({
   grouping,
   onChange,
+  disabled,
 }: ShelfGroupingToggleProps) {
   return (
     <div
@@ -40,6 +43,7 @@ export function ShelfGroupingToggle({
             key={value}
             type="button"
             aria-pressed={active}
+            disabled={disabled}
             onClick={() => onChange(value)}
             className={className}
           >

@@ -57,6 +57,12 @@
  * once, in index order, BOB departing throughout) through both is what stops
  * the purge from being wired to one branch only.
  *
+ * THE SETTLEMENT AFTER THE POINTER DELETE, which the same routes run once more, is
+ * covered in tests/integration/borrowDepartureRecheck.test.ts. Its retry waits on
+ * a timer, so a case here whose index puts all fail uses fake timers and runs
+ * them out (`vi.runAllTimersAsync`); otherwise the retry would log into a later
+ * test.
+ *
  * Write ORDER is load-bearing: the index put lands FIRST, so no surviving
  * entry is ever left without its pointer. The settlement runs before the
  * family record is touched, so it owns the head of the trail.
@@ -251,6 +257,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 // ===== The full settlement, on the two routes that reach it =====
@@ -562,6 +569,7 @@ describe("Departure settlement when the index put rejects", () => {
 
     failPutsMatching((key) => key === kvKeys.borrowsByFamily(FAMILY_ID));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ops = watchKvOps(kv);
 
     const res = await request(
       "DELETE",
@@ -574,6 +582,10 @@ describe("Departure settlement when the index put rejects", () => {
     expect(((await res.json()) as Json).error.code).toBe(
       "BORROW_CLEANUP_FAILED",
     );
+    // Only the refused index put: no tombstone, no member-list put, no revoke.
+    expect(ops.writeTrail()).toEqual([
+      `put ${kvKeys.borrowsByFamily(FAMILY_ID)}`,
+    ]);
     expectIdFreeErrorLog(
       errorSpy,
       "BORROW_CLEANUP_FAILED",
@@ -583,6 +595,8 @@ describe("Departure settlement when the index put rejects", () => {
   });
 
   it("still deletes the account (fail-open) and logs no id", async () => {
+    // See the header → "THE SETTLEMENT AFTER THE POINTER DELETE".
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await seedFamily([member(BOB, "Bob")]);
     await seedIndex([makeRecord(0)]);
     const bobToken = await seedAuthToken(kv, BOB);
@@ -598,6 +612,7 @@ describe("Departure settlement when the index put rejects", () => {
     );
 
     expect(res.status).toBe(200);
+    await vi.runAllTimersAsync();
     expectIdFreeErrorLog(
       errorSpy,
       "BORROW_CLEANUP_FAILED",

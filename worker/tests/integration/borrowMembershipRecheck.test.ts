@@ -209,14 +209,21 @@ describe("PATCH /api/borrow/:requestId — family membership re-check", () => {
       before as BorrowRequest,
     );
 
-    // The remaining party can still close the loan.
+    // The remaining party can still close the loan. Finished, it leaves the index with its
+    // pointer, because its borrower is no longer listed.
     const settle = await patchStatus(
       requestId,
       BorrowStatus.RETURNED,
       aliceToken,
     );
     expect(settle.status).toBe(200);
-    expect((await readBorrow(requestId))?.status).toBe(BorrowStatus.RETURNED);
+    expect(((await settle.json()) as Json).data).toEqual({
+      ...before,
+      status: BorrowStatus.RETURNED,
+      updatedAt: expect.any(String),
+    });
+    expect(await kv.get(kvKeys.borrowsByFamily(familyId), "json")).toEqual([]);
+    expect(await kv.get(kvKeys.borrow(requestId))).toBeNull();
   });
 
   it("refuses a member who left on their own and joined another family with 403 NOT_FAMILY_MEMBER", async () => {

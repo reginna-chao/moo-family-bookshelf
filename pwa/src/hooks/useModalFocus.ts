@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-// Twin: extension/src/dialog/PublicShareDialog.tsx (useEscapeToClose / useFocusTrap / opener effect) — keep behaviour in step.
+// Twin: extension/src/dialog/useModalFocus.ts — keep behaviour in step (.claude/rules/frontend.md → Extension ↔ PWA twins).
 
 /** Focusable descendants, in DOM order, that Tab can reach. */
 const FOCUSABLE_SELECTOR = [

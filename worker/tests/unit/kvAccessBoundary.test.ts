@@ -245,6 +245,7 @@ describe("src/routes/** KV access boundary", () => {
       "auth.ts",
       "bookshelf.ts",
       "borrow.ts",
+      "borrowBatch.ts",
       "family.ts",
       "publicShelf.ts",
       "user.ts",

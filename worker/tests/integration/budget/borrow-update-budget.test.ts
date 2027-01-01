@@ -47,15 +47,18 @@
  *   put. Added by #222: "current member" now means ACTIVE — listed AND pointed
  *   at this family — because a kicked member re-listed by a stale full-record
  *   write is listed but pointerless. Read only when the family record exists
- *   (the orphan settle path reads nothing extra), and AFTER the parallel pair,
- *   which is why it is LAST in `getKeys()` below.
+ *   (the orphan settle path reads nothing extra), and AFTER the parallel pair.
+ * - `member:{callerId}` a SECOND time (`hasWriterLeft`, services/borrowDeparture.ts),
+ *   after the index put, on the same condition: the caller must still be a member
+ *   once the write has landed. It must follow the write, so the first result
+ *   cannot stand in for it (tests/integration/borrowDepartureRecheck.test.ts).
  *
  * - `member:{borrowerId}` + `borrowedbooks:{borrowerId}` — 1 get each, plus 1
  *   put on the second (`rememberLoans`, services/borrowedBooks.ts, run through
  *   `runInBackground`). A PATCH to LENT adds the book to the borrower's lasting
  *   list; the pointer read stops the write for a deleted account a stale
  *   `family:{id}` still lists. The put is skipped when the id is already on the
- *   list (second case below: 8 reads, 1 write). They run after the response, so
+ *   list (second case below: 9 reads, 1 write). They run after the response, so
  *   they appear in no `kv_ops` line, but KV still bills them.
  *
  * FOREGROUND vs BACKGROUND. The background task and `accountDeletionGuard` run
@@ -212,7 +215,7 @@ afterEach(() => {
 });
 
 describe("KV budget: PATCH /api/borrow/:requestId", () => {
-  it("performs exactly 8 KV reads and 2 KV writes for a PENDING to LENT update, 2 and 1 of them in the background", async () => {
+  it("performs exactly 9 KV reads and 2 KV writes for a PENDING to LENT update, 2 and 1 of them in the background", async () => {
     const token = await seedPendingBorrow();
 
     const ops = watchKvOps(kv);
@@ -237,6 +240,8 @@ describe("KV budget: PATCH /api/borrow/:requestId", () => {
       kvKeys.borrowsByFamily(FAMILY_ID),
       // handler, `isActiveMember` — the caller's (USER2's) pointer for the #222 re-check;
       // after the Promise.all pair because it needs the family record.
+      kvKeys.member(USER2),
+      // handler, `hasWriterLeft` — the same pointer again, after the index write
       kvKeys.member(USER2),
       // accountDeletionGuard, after the handler
       kvKeys.accountDeleting(USER2),
@@ -276,7 +281,7 @@ describe("KV budget: PATCH /api/borrow/:requestId", () => {
     const { res } = await measuredRequest(token);
 
     expect(res.status).toBe(200);
-    expect(ops.getKeys()).toHaveLength(8);
+    expect(ops.getKeys()).toHaveLength(9);
     expect(ops.putKeys()).toEqual([kvKeys.borrowsByFamily(FAMILY_ID)]);
   });
 });

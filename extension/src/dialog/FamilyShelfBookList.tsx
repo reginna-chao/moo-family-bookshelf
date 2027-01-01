@@ -27,6 +27,11 @@ export interface FamilyShelfBookListProps {
   isFavorite: (ownerId: string, bookId: string) => boolean;
   /** Toggle the favorite state of one owner's copy. */
   onToggleFavorite: (ownerId: string, bookId: string) => void;
+  /** Set only in multi-select mode. */
+  selection?: {
+    isSelected: (bookId: string) => boolean;
+    onToggle: (bookId: string) => void;
+  };
 }
 
 /** Renders the family-shelf books in grid (BookCard) or row layout, or an empty message. */
@@ -43,6 +48,7 @@ export function FamilyShelfBookList({
   isHidden,
   isFavorite,
   onToggleFavorite,
+  selection,
 }: FamilyShelfBookListProps) {
   const isMobile = useIsMobile();
 
@@ -84,6 +90,10 @@ export function FamilyShelfBookList({
         copiesToToggle(owners, isOwnerFavorite, !favorited).forEach((ownerId) =>
           onToggleFavorite(ownerId, bookId),
         ),
+      selection: selection && {
+        selected: selection.isSelected(bookId),
+        onToggle: () => selection.onToggle(bookId),
+      },
     };
     if (viewMode === "row") {
       return <FamilyBookRow key={bookId} {...shared} isMobile={isMobile} />;

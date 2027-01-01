@@ -1,5 +1,6 @@
 import React from "react";
 import { BookEntry, BoolFlag } from "../api/client";
+import { BorrowControl } from "./BookCardBorrowControl";
 import { FavoriteButton } from "./FavoriteButton";
 import { LazyCover } from "./LazyCover";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu";
@@ -48,39 +49,8 @@ export interface BookCardProps {
   isFavorite?: boolean;
   /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle?: () => void;
-}
-
-interface BorrowControlProps {
-  showBorrowButton: boolean;
-  borrowRequestPending: boolean;
-  onBorrowClick?: () => void;
-}
-
-/** Left-side borrow control in the action row. Renders nothing when not borrowable. */
-function BorrowControl({
-  showBorrowButton,
-  borrowRequestPending,
-  onBorrowClick,
-}: BorrowControlProps) {
-  if (!showBorrowButton) return null;
-  const handleClick = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!borrowRequestPending && onBorrowClick) onBorrowClick();
-  };
-  const className = borrowRequestPending
-    ? "moo-button moo-borrow-btn moo-borrow-btn--pending"
-    : "moo-button moo-borrow-btn";
-  return (
-    <button
-      type="button"
-      disabled={borrowRequestPending}
-      onClick={handleClick}
-      className={className}
-    >
-      {borrowRequestPending ? "申請中" : "申請借閱"}
-    </button>
-  );
+  /** Multi-select mode: a click anywhere ticks the book, and its own controls are out of reach. */
+  selection?: { selected: boolean; onToggle: () => void };
 }
 
 export function FilterButton({
@@ -111,18 +81,34 @@ export function BookCard({
   hideActionLabel,
   isFavorite = false,
   onFavoriteToggle,
+  selection,
 }: BookCardProps) {
   const menuItems: OverflowMenuItem[] = [];
   if (onHideToggle && hideActionLabel) {
     menuItems.push({ label: hideActionLabel, onSelect: onHideToggle });
   }
-  const showMenu = menuItems.length > 0;
+  const showMenu = menuItems.length > 0 && !selection;
   const showFavorite = Boolean(onFavoriteToggle);
 
+  const href = safeBookUrl(book.readmooUrl) || undefined;
+  const className = [
+    "moo-book-card",
+    selection ? "moo-shelf-select-card" : "",
+    selection?.selected ? "moo-shelf-select-card--selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // Capture phase: the buttons inside act and stop the click before the card would see it.
+  const handleActionsClick = (e: React.MouseEvent) => {
+    if (!selection) return;
+    e.stopPropagation();
+    selection.onToggle();
+  };
+
   return (
-    <div className="moo-book-card">
+    <div className={className} onClick={selection?.onToggle}>
       <a
-        href={safeBookUrl(book.readmooUrl) || undefined}
+        href={selection ? undefined : href}
         target="_blank"
         rel="noopener noreferrer"
         className="moo-book-card__link"
@@ -163,7 +149,27 @@ export function BookCard({
           </span>
         </div>
       </a>
-      <div className="moo-book-card__actions">
+      {selection && (
+        <span className="moo-shelf-select-box moo-shelf-select-box--card">
+          <input
+            type="checkbox"
+            aria-label={`選取 ${book.title}`}
+            checked={selection.selected}
+            onChange={selection.onToggle}
+            onClick={(e) => e.stopPropagation()}
+            className="moo-shelf-select-checkbox"
+          />
+        </span>
+      )}
+      <div
+        className={
+          selection
+            ? "moo-book-card__actions moo-shelf-select-inert"
+            : "moo-book-card__actions"
+        }
+        inert={selection !== undefined}
+        onClickCapture={handleActionsClick}
+      >
         <BorrowControl
           showBorrowButton={showBorrowButton}
           borrowRequestPending={borrowRequestPending}

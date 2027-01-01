@@ -50,6 +50,11 @@
  *   Parallel, so two reads but one round trip; the argument order (caller
  *   first) is what fixes their order in `getKeys()` below. The owner read is
  *   skipped when `ownerId === callerId` — that request is refused either way.
+ * - `member:{callerId}` a SECOND time (`hasWriterLeft`, services/borrowDeparture.ts),
+ *   after the index put: a request is kept only for a caller who is still a
+ *   member. Not a duplicate of the read above — it must follow the write, so the
+ *   first result cannot stand in for it
+ *   (tests/integration/borrowDepartureRecheck.test.ts).
  * - `borrow:{newRequestId}` (put `writeBorrowPointer`) — the new `BorrowPointer`
  *   (`{ familyId }`, kv/schema.ts), whose only reader is
  *   `PATCH /api/borrow/:requestId`. It is written FIRST, deliberately, because
@@ -205,7 +210,7 @@ afterEach(() => {
 });
 
 describe("KV budget: POST /api/family/:id/borrow", () => {
-  it("performs exactly 6 KV reads and 2 KV writes against a 2-entry borrow index", async () => {
+  it("performs exactly 7 KV reads and 2 KV writes against a 2-entry borrow index", async () => {
     const token = await seedFamilyWithBorrowIndex();
 
     const ops = watchKvOps(kv);
@@ -230,6 +235,8 @@ describe("KV budget: POST /api/family/:id/borrow", () => {
       kvKeys.borrowsByFamily(FAMILY_ID),
       // No `borrow:{existingRequestId}` reads (#160 item 2): a returning fan-out
       // would add two here — the seed holds a 2-entry index.
+      // handler, `hasWriterLeft` — the caller's pointer again, after the index write
+      kvKeys.member(USER1),
       // accountDeletionGuard, after the handler
       kvKeys.accountDeleting(USER1),
     ]);

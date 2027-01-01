@@ -3,14 +3,15 @@
 import {
   kvKeys,
   BORROW_HISTORY_KEEP,
-  BorrowStatus,
   TERMINAL_BORROW_STATUSES,
   type BorrowPointer,
   type BorrowRequest,
+  type FamilyMember,
 } from "../kv/schema";
 import { isValidFamilyId } from "../utils/validation";
 import { summarizeErrorForLog } from "../utils/errorLog";
 import { isLoan } from "./borrowedBooks";
+import { planBorrowSettlement } from "./borrowSettlement";
 
 /** A family's borrow requests, plus where they were read from. */
 export interface BorrowIndexRead {
@@ -203,7 +204,9 @@ async function deleteBorrowPointers(
  * NOTE for callers that removed records from `requests` themselves: this
  * deletes the pointers of the records ITS OWN trim dropped, and of nothing
  * else. A caller that filtered records out before calling must delete those
- * pointers itself — `settleDepartingBorrower` below is the one such caller.
+ * pointers itself, as `writeBorrowIndexAsMember` and `settleDepartingBorrower`
+ * below do. Routes call the former; the departure settlement has no member list
+ * in hand, so it settles the one leaver it was given and nobody else.
  */
 export async function writeBorrowIndex(
   kv: KVNamespace,
@@ -220,6 +223,55 @@ export async function writeBorrowIndex(
   );
 
   return { dropped };
+}
+
+/** Pointers of settled records one member write deletes, so these deletes alone cannot use up KV's 1,000 operations per
+ *  Worker invocation (same budget as `MAX_REVOKE_INDEX_HASHES`). The rest stay as orphan pointers no reader can see. */
+export const MAX_SETTLED_POINTER_DELETES = 400;
+
+/**
+ * The write a MEMBER's request makes (create, batch create, PATCH): `writeBorrowIndex`
+ * after settling the records of everyone `members` does not list, by the rules of
+ * `planBorrowSettlement`. So whatever a departure left behind is gone with the next
+ * borrow write in that family.
+ *
+ * `members` is the list of the family record the request was authorized against: no KV
+ * read is added, and a pointer is not consulted. `null` = the family record is missing
+ * (PATCH's orphan path), which settles nobody. With everyone listed, this is exactly
+ * `writeBorrowIndex`. `dropped` also holds the settled records that left the index; the
+ * caller hands all of it to `rememberLoans`. Their pointers go after the index put,
+ * fail-open, the first `MAX_SETTLED_POINTER_DELETES` in index order; past that
+ * `BORROW_POINTER_DELETE_CAPPED` logs the counts only. A stale `members` settles a
+ * real member: docs/architecture.md → 已接受的殘餘風險.
+ */
+export async function writeBorrowIndexAsMember(
+  kv: KVNamespace,
+  familyId: string,
+  requests: BorrowRequest[],
+  members: readonly FamilyMember[] | null,
+): Promise<{ dropped: BorrowRequest[] }> {
+  if (members === null) return writeBorrowIndex(kv, familyId, requests);
+
+  const listed = new Set(members.map((m) => m.userId));
+  const { kept, evicted } = planBorrowSettlement(
+    requests,
+    (userId) => !listed.has(userId),
+    new Date().toISOString(),
+  );
+  const { dropped } = await writeBorrowIndex(kv, familyId, kept);
+
+  const deletable = evicted.slice(0, MAX_SETTLED_POINTER_DELETES);
+  if (deletable.length < evicted.length) {
+    console.error("BORROW_POINTER_DELETE_CAPPED", {
+      settled: evicted.length,
+      deleted: deletable.length,
+    });
+  }
+  await deleteBorrowPointers(
+    kv,
+    deletable.map((r) => r.requestId),
+  );
+  return { dropped: [...evicted, ...dropped] };
 }
 
 /**
@@ -293,30 +345,11 @@ export async function settleDepartingBorrower(
   }
 
   const loans = requests.filter((r) => r.borrowerId === userId && isLoan(r));
-  const now = new Date().toISOString();
-  let cancelled = 0;
-
-  for (const request of requests) {
-    if (request.status !== BorrowStatus.PENDING) continue;
-    if (request.borrowerId !== userId && request.ownerId !== userId) continue;
-
-    request.status = BorrowStatus.CANCELLED;
-    request.updatedAt = now;
-    cancelled += 1;
-  }
-
-  const kept: BorrowRequest[] = [];
-  const evicted: string[] = [];
-  for (const request of requests) {
-    const isOwnHistory =
-      request.borrowerId === userId &&
-      TERMINAL_BORROW_STATUSES.has(request.status);
-    if (isOwnHistory) {
-      evicted.push(request.requestId);
-    } else {
-      kept.push(request);
-    }
-  }
+  const { kept, evicted, cancelled } = planBorrowSettlement(
+    requests,
+    (id) => id === userId,
+    new Date().toISOString(),
+  );
 
   if (cancelled === 0 && evicted.length === 0) {
     return { cancelled: 0, evicted: 0, loans, dropped: [] };
@@ -325,7 +358,10 @@ export async function settleDepartingBorrower(
   const { dropped } = await writeBorrowIndex(kv, familyId, kept);
   // `writeBorrowIndex` only deletes what ITS trim dropped; the departure
   // evictions never reach the trim, so their pointers are deleted here.
-  await deleteBorrowPointers(kv, evicted);
+  await deleteBorrowPointers(
+    kv,
+    evicted.map((r) => r.requestId),
+  );
 
   return { cancelled, evicted: evicted.length, loans, dropped };
 }

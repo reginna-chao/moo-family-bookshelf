@@ -9,8 +9,8 @@
  * join the table (`PUT /api/user/{id}/new-book-default`, #238;
  * `GET /api/user/{id}/verify/prompted`, #343; `GET` / `PATCH
  * /api/user/{id}/settings`, #460; the three `/api/user/{id}/push` routes;
- * `GET /api/user/{id}/borrowed-books` — now 36 routes, 43 checks). This suite
- * pins, for every one of those sites:
+ * `GET /api/user/{id}/borrowed-books`; `POST /api/family/{id}/borrow/batch` —
+ * now 37 routes, 44 checks). This suite pins, for every one of those sites:
  *
  * - the EXACT pre-#227 envelope (status + code + message, nothing else);
  * - that the failing value is never reflected;
@@ -146,7 +146,7 @@ const USER_ID = { name: "id", kind: "user" } as const;
 const MEMBER_UID = { name: "uid", kind: "user" } as const;
 const SHELF_ID = { name: "shelfId", kind: "shelf" } as const;
 
-/** Every route that validates a path param — 36 routes, 43 checks (35 pre-#227). */
+/** Every route that validates a path param — 37 routes, 44 checks (35 pre-#227). */
 const ROUTES: RouteSpec[] = [
   // bookshelf.ts
   {
@@ -172,6 +172,13 @@ const ROUTES: RouteSpec[] = [
     method: "PATCH",
     template: "/api/borrow/{requestId}",
     params: [{ name: "requestId", kind: "request" }],
+    auth: true,
+  },
+  // borrowBatch.ts
+  {
+    method: "POST",
+    template: "/api/family/{id}/borrow/batch",
+    params: [FAMILY_ID],
     auth: true,
   },
   // family.ts
@@ -462,12 +469,12 @@ function perUserCharges(sent: Sent): string[] {
 // ===== Tests =====
 
 describe("path-param validation — route table", () => {
-  it("covers all 43 param checks across 36 routes", () => {
-    expect(ROUTES).toHaveLength(36);
-    expect(MALFORMED_ROWS).toHaveLength(43);
+  it("covers all 44 param checks across 37 routes", () => {
+    expect(ROUTES).toHaveLength(37);
+    expect(MALFORMED_ROWS).toHaveLength(44);
     const byCode = (code: string) =>
       MALFORMED_ROWS.filter((row) => row.expected.code === code).length;
-    expect(byCode("INVALID_FAMILY_ID")).toBe(11);
+    expect(byCode("INVALID_FAMILY_ID")).toBe(12);
     expect(byCode("INVALID_USER_ID")).toBe(27);
     expect(byCode("INVALID_SHELF_ID")).toBe(3);
     expect(byCode("INVALID_REQUEST_ID")).toBe(1);

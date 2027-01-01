@@ -1,3 +1,4 @@
+import type React from "react";
 import { BookOpen } from "lucide-react";
 import { BoolFlag } from "@/api/client";
 import { FavoriteButton } from "@/components/FavoriteButton";
@@ -38,6 +39,8 @@ export interface FamilyBookCardProps {
   onHideToggle: () => void;
   /** Toggle favorite/unfavorite for every copy on this card. */
   onFavoriteToggle: () => void;
+  /** Multi-select is on: a press anywhere ticks the book instead of opening or acting on it. */
+  selection?: { selected: boolean; onToggle: () => void };
 }
 
 function BorrowControl({
@@ -75,11 +78,26 @@ export function FamilyBookCard({
   onBorrowClick,
   onHideToggle,
   onFavoriteToggle,
+  selection,
 }: FamilyBookCardProps) {
+  const selectionClasses = selection
+    ? `cursor-pointer ${selection.selected ? "ring-2 ring-blue-600" : ""}`
+    : "";
+  // The buttons send or toggle on click, and not every environment honours `inert`: catch the
+  // press before it reaches them, so it ticks the book once and does nothing else.
+  const handleActionsCapture = (e: React.MouseEvent) => {
+    if (!selection) return;
+    e.stopPropagation();
+    selection.onToggle();
+  };
+
   return (
-    <div className="relative block rounded-lg bg-white shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
+    <div
+      onClick={selection?.onToggle}
+      className={`relative block rounded-lg bg-white shadow-sm border border-gray-100 hover:shadow-md transition-shadow ${selectionClasses}`}
+    >
       <a
-        href={safeBookUrl(book.readmooUrl) || undefined}
+        href={selection ? undefined : safeBookUrl(book.readmooUrl) || undefined}
         target="_blank"
         rel="noopener noreferrer"
         className="block rounded-t-[7px]"
@@ -130,7 +148,21 @@ export function FamilyBookCard({
           </p>
         </div>
       </a>
-      <div className="flex items-center gap-2 px-2 pb-2">
+      {selection && (
+        <input
+          type="checkbox"
+          aria-label={`選取 ${book.title}`}
+          checked={selection.selected}
+          onChange={selection.onToggle}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-2 top-2 h-6 w-6 cursor-pointer rounded bg-white accent-blue-600"
+        />
+      )}
+      <div
+        inert={selection !== undefined}
+        onClickCapture={handleActionsCapture}
+        className={`flex items-center gap-2 px-2 pb-2 ${selection ? "opacity-40" : ""}`}
+      >
         <BorrowControl
           showBorrowButton={showBorrowButton}
           borrowRequestPending={borrowRequestPending}
@@ -141,9 +173,11 @@ export function FamilyBookCard({
             isFavorite={isFavorite}
             onFavoriteToggle={onFavoriteToggle}
           />
-          <OverflowMenu
-            items={[{ label: hideActionLabel, onSelect: onHideToggle }]}
-          />
+          {!selection && (
+            <OverflowMenu
+              items={[{ label: hideActionLabel, onSelect: onHideToggle }]}
+            />
+          )}
         </div>
       </div>
     </div>

@@ -32,6 +32,8 @@ export interface FamilyBookRowProps {
   onFavoriteToggle?: () => void;
   /** On mobile, stack the owner badge below the author instead of as a sibling. */
   isMobile?: boolean;
+  /** Multi-select mode: a click anywhere ticks the book, and its own controls are out of reach. */
+  selection?: { selected: boolean; onToggle: () => void };
 }
 
 export function FamilyBookRow({
@@ -44,6 +46,7 @@ export function FamilyBookRow({
   isFavorite = false,
   onFavoriteToggle,
   isMobile = false,
+  selection,
 }: FamilyBookRowProps) {
   const menuItems: OverflowMenuItem[] = [];
   if (onHideToggle && hideActionLabel) {
@@ -60,13 +63,8 @@ export function FamilyBookRow({
     : "moo-button moo-button--xs moo-book-row__borrow-btn";
   const memberNames = ownerNames(book.owners);
 
-  return (
-    <a
-      href={safeBookUrl(book.readmooUrl) || undefined}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="moo-book-row"
-    >
+  const details = (
+    <>
       <div className="moo-book-row__cover-wrap">
         <LazyCover
           src={safeCoverUrl(book.coverUrl)}
@@ -107,6 +105,10 @@ export function FamilyBookRow({
         )}
       </div>
       {!isMobile && <span className="moo-book-row__member">{memberNames}</span>}
+    </>
+  );
+  const controls = (
+    <>
       {showBorrowButton && (
         <button
           type="button"
@@ -125,6 +127,55 @@ export function FamilyBookRow({
           />
         </span>
       )}
+    </>
+  );
+
+  if (selection) {
+    // Capture phase: the buttons inside act and stop the click before the row would see it.
+    const handleControlsClick = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      selection.onToggle();
+    };
+    return (
+      <div
+        className={
+          selection.selected
+            ? "moo-book-row moo-shelf-select-row moo-shelf-select-row--selected"
+            : "moo-book-row moo-shelf-select-row"
+        }
+        onClick={selection.onToggle}
+      >
+        <span className="moo-shelf-select-box">
+          <input
+            type="checkbox"
+            aria-label={`選取 ${book.title}`}
+            checked={selection.selected}
+            onChange={selection.onToggle}
+            onClick={(e) => e.stopPropagation()}
+            className="moo-shelf-select-checkbox"
+          />
+        </span>
+        {details}
+        <div
+          className="moo-shelf-select-row__controls moo-shelf-select-inert"
+          inert
+          onClickCapture={handleControlsClick}
+        >
+          {controls}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={safeBookUrl(book.readmooUrl) || undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="moo-book-row"
+    >
+      {details}
+      {controls}
       {menuItems.length > 0 && (
         <span className="moo-book-row__menu">
           <OverflowMenu items={menuItems} tone="plain" />
