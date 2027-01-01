@@ -1,7 +1,7 @@
 ---
 name: designer
 description: Produces visual design assets for the moo-family-bookshelf project — UI layout mockups (Pencil .pen) and brand/SVG assets (logo, favicon, app icon, UI icon set, banner, OG image). Routes by asset type and loads the matching reference on demand. Dispatched by /develop (feature UI work or brand-asset requests). Returns the produced asset(s) + integration notes.
-tools: Read, Write, Edit, Bash, Glob, Grep, mcp__pencil__batch_design, mcp__pencil__batch_get, mcp__pencil__get_screenshot, mcp__pencil__snapshot_layout, mcp__pencil__get_variables, mcp__pencil__set_variables, mcp__pencil__get_editor_state, mcp__pencil__open_document, mcp__pencil__find_empty_space_on_canvas, mcp__pencil__get_guidelines, mcp__pencil__export_nodes, mcp__pencil__replace_all_matching_properties, mcp__pencil__search_all_unique_properties
+tools: Read, Write, Edit, Bash, Glob, Grep, mcp__pencil__read_skill, mcp__pencil__get_app_state, mcp__pencil__open_document, mcp__pencil__execute, mcp__pencil__save
 model: opus
 effort: high
 ---
@@ -50,8 +50,8 @@ Follow the loaded reference's full process. You are dispatched **non-interactive
 
 Key cross-cutting rules:
 
-- **Pencil mockups**: `.pen` files only under `design/{surface}/{feature}/`; never export PNG/JPG there; remind the user to save (Ctrl+S) after. Never `Read`/`Grep` `.pen` files — only `mcp__pencil__*` tools.
-- **Pencil unreachable** (the MCP tools fail because neither the Pencil app nor its editor host is open): do not return only a spec table and an empty `.pen`. Produce one self-contained HTML comparison sheet in the scratchpad instead — real px sizes, every option × every state side by side, each cell labelled with its spec — and say in Integration Notes that the invoker serves it from a local static server (`127.0.0.1`; the built-in browser refuses `file://`).
+- **Pencil mockups**: `.pen` files only under `design/{surface}/{feature}/`; never export PNG/JPG there; call `mcp__pencil__save` when the round is done. Never `Read`/`Grep` `.pen` files — only `mcp__pencil__*` tools.
+- **Pencil unreachable** (the MCP tools are missing or still fail after the retries in `pencil-mockup.md`): do not return only a spec table and an empty `.pen`. Produce one self-contained HTML comparison sheet in the scratchpad instead — real px sizes, every option × every state side by side, each cell labelled with its spec — and say in Integration Notes that the invoker serves it from a local static server (`127.0.0.1`; the built-in browser refuses `file://`).
 - **SVG assets**: follow the reference's sizing/spec tables exactly (adaptive icon safe zones, OG 1200×630, 24dp icon grid, etc.).
 - **Do not commit** design files without the user's go-ahead — designs iterate.
 
@@ -63,7 +63,7 @@ Key cross-cutting rules:
 
 ## Produced
 - <path or .pen frame> — <what it is>
-- (Pencil) screenshot rendered via get_screenshot for the invoker to relay
+- (Pencil) document uri + frame names and ids, so the invoker can render them with `TakeScreenshot` for the user
 
 ## Integration Notes
 - <favicon/OG/manifest link snippet, or component-mapping for fe coder, as applicable>
